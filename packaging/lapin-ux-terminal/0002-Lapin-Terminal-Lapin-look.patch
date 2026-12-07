@@ -16,14 +16,14 @@ Outside a Lapin session nothing changes.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  Cargo.toml            |    2 +-
- src/config.rs         |   47 +-
+ src/config.rs         |   57 +-
  src/lapin.rs          | 1817 +++++++++++++++++++++++++++++++++++++++++
  src/main.rs           |  126 ++-
  src/shortcuts.rs      |    8 +
  src/terminal.rs       |   16 +-
  src/terminal_box.rs   |   22 +
  src/terminal_theme.rs |   22 +
- 8 files changed, 2022 insertions(+), 38 deletions(-)
+ 8 files changed, 2032 insertions(+), 38 deletions(-)
  create mode 100644 src/lapin.rs
 
 diff --git a/Cargo.toml b/Cargo.toml
@@ -40,7 +40,7 @@ index c2d4b96..25fe111 100644
  clap_lex = "0.7"
  # Internationalization
 diff --git a/src/config.rs b/src/config.rs
-index caedf4d..6ce0e67 100644
+index caedf4d..873538c 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -26,6 +26,14 @@ pub enum AppTheme {
@@ -86,7 +86,7 @@ index caedf4d..6ce0e67 100644
  }
  
  impl Default for Config {
-@@ -267,11 +296,24 @@ impl Default for Config {
+@@ -267,11 +296,34 @@ impl Default for Config {
              use_bright_bold: false,
              default_profile: None,
              shortcuts_custom: Shortcuts::default(),
@@ -99,6 +99,16 @@ index caedf4d..6ce0e67 100644
  }
  
  impl Config {
++    /// Lines kept in each terminal's scrollback. The setting only counts in
++    /// the Lapin session; elsewhere it is stock COSMIC Terminal's fixed limit.
++    pub fn scrollback(&self) -> usize {
++        if crate::lapin::enabled() {
++            self.scrollback_lines as usize
++        } else {
++            100_000
++        }
++    }
++
 +    /// Lapin Terminal: in the Lapin session, start from the Lapin colour schemes.
 +    fn lapin_defaults(mut self) -> Self {
 +        if crate::lapin::enabled() {
@@ -111,7 +121,7 @@ index caedf4d..6ce0e67 100644
      pub fn color_schemes(
          &self,
          color_scheme_kind: ColorSchemeKind,
-@@ -339,7 +381,8 @@ impl Config {
+@@ -339,7 +391,8 @@ impl Config {
      // Calculate metrics from font size
      pub fn metrics(&self, zoom_adj: i8) -> Metrics {
          let font_size = self.font_size_adjusted(zoom_adj);
@@ -121,7 +131,7 @@ index caedf4d..6ce0e67 100644
          Metrics::new(font_size, line_height)
      }
  
-@@ -371,6 +414,8 @@ impl Config {
+@@ -371,6 +424,8 @@ impl Config {
          color_scheme_kind: ColorSchemeKind,
          profile_id_opt: Option<ProfileId>,
      ) -> (String, ColorSchemeKind) {
@@ -1954,7 +1964,7 @@ index 0000000..e42baac
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 3c1e69f..483e98f 100644
+index 3c1e69f..ebc3751 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -58,6 +58,8 @@ mod icon_cache;
@@ -1971,7 +1981,7 @@ index 3c1e69f..483e98f 100644
      // Terminal config setup
      let term_config = term::Config {
 -        scrolling_history: 100_000,
-+        scrolling_history: config.scrollback_lines as usize,
++        scrolling_history: config.scrollback(),
          ..term::Config::default()
      };
      // Set up environmental variables for terminal
@@ -2011,7 +2021,7 @@ index 3c1e69f..483e98f 100644
 -                if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
 -                    let mut terminal = terminal.lock().unwrap();
 -                    terminal.set_config(&self.config, color_scheme_kind, &self.themes);
-+        let scrollback = self.config.scrollback_lines as usize;
++        let scrollback = self.config.scrollback();
 +        let scrollback_changed = self.term_config.scrolling_history != scrollback;
 +        self.term_config.scrolling_history = scrollback;
 +        let mut grids = vec![&self.pane_model];

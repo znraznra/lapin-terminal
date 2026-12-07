@@ -41,7 +41,7 @@ Terminal is COSMIC Terminal plus a patch set, not a copy of its source. Changes 
 
 Please read [CLAUDE.md](CLAUDE.md) in full before changing anything. It is written for both people and AI assistants.
 
-- **Terminal writes only its own folders.** Its settings live in `~/.config/cosmic/dev.lapinux.Terminal`. It must not read or change a user's own COSMIC Terminal or Alacritty setup, shared COSMIC or GTK settings, or `mimeapps.list`.
+- **Terminal writes only its own folders.** Its settings live in `~/.config/cosmic/dev.lapinux.Terminal`. It must not read or change a user's own COSMIC Terminal or Alacritty setup, and must not change shared COSMIC or GTK settings or `mimeapps.list`. Reading the desktop's light or dark theme is allowed, so Terminal can follow it.
 - **Lapin looks stay behind the Lapin session gate.** Outside a Lapin session it behaves like stock COSMIC Terminal under its own names.
 - **No network access.** Terminal makes no network connections of its own.
 

@@ -13,11 +13,11 @@ Ported from the Alacritty patch set (lapin-terminal PR #1).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/lapin.rs | 169 ++++++++++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 167 insertions(+), 2 deletions(-)
+ src/lapin.rs | 217 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 215 insertions(+), 2 deletions(-)
 
 diff --git a/src/lapin.rs b/src/lapin.rs
-index e42baac..d17c502 100644
+index e42baac..f7e5a9a 100644
 --- a/src/lapin.rs
 +++ b/src/lapin.rs
 @@ -7,6 +7,7 @@
@@ -43,15 +43,16 @@ index e42baac..d17c502 100644
  }
  
  #[derive(Clone, Copy, Debug)]
-@@ -274,6 +283,7 @@ pub enum Msg {
+@@ -274,6 +283,8 @@ pub enum Msg {
      Menu(MenuAction),
      OpenSheet(Sheet),
      CloseSheet,
 +    ConfirmPaste,
++    Pasted(u32, Option<segmented_button::Entity>, String),
      Drag,
      Minimize,
      ToggleMaximize,
-@@ -297,6 +307,7 @@ pub struct State {
+@@ -297,6 +308,7 @@ pub struct State {
      next_id: u32,
      menu_open: bool,
      sheet: Sheet,
@@ -59,7 +60,7 @@ index e42baac..d17c502 100644
      toast: Option<(u64, String)>,
      toast_seq: u64,
      shells: Vec<(String, String)>,
-@@ -312,6 +323,7 @@ impl Default for State {
+@@ -312,6 +324,7 @@ impl Default for State {
              next_id: 1,
              menu_open: false,
              sheet: Sheet::None,
@@ -67,7 +68,7 @@ index e42baac..d17c502 100644
              toast: None,
              toast_seq: 0,
              shells: shells(),
-@@ -343,6 +355,7 @@ impl State {
+@@ -343,6 +356,7 @@ impl State {
      pub fn close_overlay(&mut self) -> bool {
          if self.sheet != Sheet::None {
              self.sheet = Sheet::None;
@@ -75,24 +76,53 @@ index e42baac..d17c502 100644
              true
          } else if self.menu_open {
              self.menu_open = false;
-@@ -529,6 +542,16 @@ impl App {
+@@ -529,6 +543,45 @@ impl App {
          task.chain(self.update_title(None))
      }
  
-+    /// Sends text to a pane of the showing tab, without asking first.
++    /// Sends text to a pane of the showing tab, without asking first. With
++    /// no pane named, it goes to the focused one.
 +    fn lapin_paste_now(&mut self, entity: Option<segmented_button::Entity>, text: String) {
-+        if let Some(tab_model) = self.pane_model.active() {
-+            let entity = entity.unwrap_or_else(|| tab_model.active());
-+            if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
-+                terminal.lock().unwrap().paste(text);
-+            }
++        let terminal = match entity {
++            Some(entity) => self
++                .pane_model
++                .panes
++                .iter()
++                .find_map(|(_, tab_model)| tab_model.data::<Mutex<Terminal>>(entity)),
++            None => self
++                .pane_model
++                .active()
++                .and_then(|tab_model| tab_model.data::<Mutex<Terminal>>(tab_model.active())),
++        };
++        if let Some(terminal) = terminal {
++            terminal.lock().unwrap().paste(text);
 +        }
++    }
++
++    /// Reads the clipboard (or the primary selection) for the showing tab's
++    /// focused pane, or the pane named.
++    fn lapin_read_clipboard(
++        &mut self,
++        entity: Option<segmented_button::Entity>,
++        primary: bool,
++    ) -> Task<Message> {
++        let tab = self.lapin().active_id();
++        let entity = entity.or_else(|| self.pane_model.active().map(|m| m.active()));
++        let read = if primary {
++            cosmic::iced::clipboard::read_primary()
++        } else {
++            cosmic::iced::clipboard::read()
++        };
++        read.map(move |value| match value {
++            Some(text) => action::app(Message::Lapin(Msg::Pasted(tab, entity, text))),
++            None => action::none(),
++        })
 +    }
 +
      fn lapin_activate(&mut self, j: usize) -> Task<Message> {
          self.lapin().menu_open = false;
          self.lapin_switch(j);
-@@ -580,6 +603,23 @@ impl App {
+@@ -580,6 +633,27 @@ impl App {
              Message::ToggleContextPage(ContextPage::About) => {
                  Ok(self.lapin_update(Msg::OpenSheet(Sheet::About)))
              }
@@ -100,15 +130,19 @@ index e42baac..d17c502 100644
 +            // Text with a line break runs commands as soon as it lands, so it
 +            // waits for a confirmation.
 +            Message::PasteValue(entity, text) if asks_before_paste(&text) => {
-+                let lapin = self.lapin();
-+                lapin.pending_paste = Some(PendingPaste {
-+                    tab: lapin.active_id(),
-+                    entity,
-+                    text,
-+                });
-+                lapin.menu_open = false;
-+                lapin.sheet = Sheet::Paste;
-+                Ok(Task::none())
++                let tab = self.lapin().active_id();
++                Ok(self.lapin_update(Msg::Pasted(tab, entity, text)))
++            }
++            // The clipboard is read in the background, so the tab and pane
++            // are noted before the read starts. The text then lands where the
++            // paste was made, even if another tab is showing by the time the
++            // read ends.
++            Message::Paste(entity) => Ok(self.lapin_read_clipboard(entity, false)),
++            Message::PastePrimary(entity) => Ok(self.lapin_read_clipboard(entity, true)),
++            Message::MiddleClick(pane, entity) => {
++                self.pane_model.set_focus(pane);
++                let read = self.lapin_read_clipboard(entity, true);
++                Ok(Task::batch([self.update_focus(), read]))
 +            }
 +            Message::Key(_, _, Key::Named(Named::Enter)) if self.lapin().sheet == Sheet::Paste => {
 +                Ok(self.lapin_update(Msg::ConfirmPaste))
@@ -116,7 +150,7 @@ index e42baac..d17c502 100644
              other => Err(other),
          }
      }
-@@ -634,14 +674,33 @@ impl App {
+@@ -634,14 +708,47 @@ impl App {
                  let lapin = self.lapin();
                  lapin.menu_open = false;
                  lapin.sheet = sheet;
@@ -134,6 +168,20 @@ index e42baac..d17c502 100644
 +                lapin.pending_paste = None;
                  return self.update_focus();
              }
++            Msg::Pasted(tab, entity, text) => {
++                if asks_before_paste(&text) {
++                    let lapin = self.lapin();
++                    lapin.pending_paste = Some(PendingPaste { tab, entity, text });
++                    lapin.menu_open = false;
++                    lapin.sheet = Sheet::Paste;
++                    return Task::none();
++                }
++                let paste = self.lapin_in_tab(tab, move |app| {
++                    app.lapin_paste_now(entity, text);
++                    Task::none()
++                });
++                return paste.chain(self.update_focus());
++            }
 +            Msg::ConfirmPaste => {
 +                let lapin = self.lapin();
 +                lapin.sheet = Sheet::None;
@@ -151,7 +199,7 @@ index e42baac..d17c502 100644
              Msg::Drag => return self.core.drag(None),
              Msg::Minimize => return self.core.minimize(None),
              Msg::ToggleMaximize => return self.core.toggle_maximize(None),
-@@ -832,6 +891,7 @@ impl App {
+@@ -832,6 +939,7 @@ impl App {
              sheet => {
                  let content = match sheet {
                      Sheet::Settings => self.lapin_settings(p),
@@ -159,7 +207,7 @@ index e42baac..d17c502 100644
                      _ => self.lapin_about(p),
                  };
                  layers.push(
-@@ -1436,6 +1496,98 @@ impl App {
+@@ -1436,6 +1544,98 @@ impl App {
          .class(card(p.surface, p.line, 14.0))
          .into()
      }
@@ -258,7 +306,7 @@ index e42baac..d17c502 100644
  }
  
  // ------------------------------------------------------------ view helpers
-@@ -1791,6 +1943,11 @@ fn scheme_card<'a>(p: Palette, s: &Scheme, selected: bool, i: usize) -> Element<
+@@ -1791,6 +1991,11 @@ fn scheme_card<'a>(p: Palette, s: &Scheme, selected: bool, i: usize) -> Element<
      .into()
  }
  
@@ -270,7 +318,7 @@ index e42baac..d17c502 100644
  fn with_commas(n: u32) -> String {
      let s = n.to_string();
      let mut out = String::with_capacity(s.len() + s.len() / 3);
-@@ -1805,7 +1962,7 @@ fn with_commas(n: u32) -> String {
+@@ -1805,7 +2010,7 @@ fn with_commas(n: u32) -> String {
  
  #[cfg(test)]
  mod tests {
@@ -279,7 +327,7 @@ index e42baac..d17c502 100644
  
      #[test]
      fn commas() {
-@@ -1814,4 +1971,12 @@ mod tests {
+@@ -1814,4 +2019,12 @@ mod tests {
          assert_eq!(with_commas(10_000), "10,000");
          assert_eq!(with_commas(1_234_567), "1,234,567");
      }

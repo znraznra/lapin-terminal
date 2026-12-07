@@ -43,7 +43,9 @@ is not pitched as a copy of any other operating system.
 - The patches in `packaging/lapin-ux-terminal/` are the source of truth, not any
   checkout lying around. Before editing, rebuild the tree from the pin:
   `git -C ~/src/cosmic-term checkout -B lapin-ux 699ac42` then `git am` the patches.
-  Regenerate with `git format-patch --zero-commit --no-signature 699ac42..lapin-ux`.
+  Regenerate from this repository with
+  `git -C ~/src/cosmic-term format-patch --zero-commit --no-signature -o "$PWD"/packaging/lapin-ux-terminal 699ac42..lapin-ux`
+  (the full recipe is in `docs/technical/terminal.md`).
   Regenerating patches from an older checkout silently throws away later fixes.
   After regenerating, `git diff packaging/` must show only the intended change.
 - CodeRabbit does not review `.patch` files. Review every patch by hand, and say

@@ -40,7 +40,8 @@ Outside it, Terminal behaves like stock COSMIC Terminal under its own names.
 Inside a Lapin session, pasting text that contains a line break (`\n` or `\r`) opens a sheet
 first, because a shell runs such text as soon as it arrives. The sheet says how many lines are
 about to be pasted and shows the first eight, each cut at 120 characters. Paste (or Enter) pastes
-into the tab the paste came from; Cancel, Esc or a click outside drops it. It covers every way of
+into the tab and pane the paste came from, which are noted before the clipboard is read, so
+switching tabs while the read is under way can't send it elsewhere; Cancel, Esc or a click outside drops it. It covers every way of
 pasting: the shortcut, the primary selection, middle-click and drag and drop. Text on one line is
 pasted straight away.
 
