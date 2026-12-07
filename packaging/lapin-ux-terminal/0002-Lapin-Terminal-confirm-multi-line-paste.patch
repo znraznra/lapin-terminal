@@ -1,0 +1,142 @@
+From e78903f33993b34baf3cd25e992e42ecdb85cc98 Mon Sep 17 00:00:00 2001
+From: Znra <arnz.lee16@gmail.com>
+Date: Mon, 7 Dec 2026 09:55:24 +0800
+Subject: [PATCH 2/2] Lapin Terminal: confirm multi-line paste
+
+In a Lapin session, a paste with more than one line shows a warning in the
+message bar and waits. Enter pastes it; any other key cancels it and is
+handled as usual. Outside the Lapin session, paste behaves as before.
+
+Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
+---
+ alacritty/src/display/mod.rs    |  4 ++++
+ alacritty/src/event.rs          | 32 ++++++++++++++++++++++++++++++--
+ alacritty/src/input/keyboard.rs |  9 +++++++++
+ alacritty/src/input/mod.rs      |  6 ++++++
+ alacritty/src/lapin.rs          |  3 +++
+ 5 files changed, 52 insertions(+), 2 deletions(-)
+
+diff --git a/alacritty/src/display/mod.rs b/alacritty/src/display/mod.rs
+index a651d4e0..09fde396 100644
+--- a/alacritty/src/display/mod.rs
++++ b/alacritty/src/display/mod.rs
+@@ -354,6 +354,9 @@ pub struct Display {
+     /// Frames since hint highlight was created.
+     vi_highlighted_hint_age: usize,
+ 
++    /// Multi-line paste waiting for Enter, as text and bracketed flag (Lapin only).
++    pub pending_paste: Option<(String, bool)>,
++
+     pub raw_window_handle: RawWindowHandle,
+ 
+     /// UI cursor visibility for blinking.
+@@ -534,6 +537,7 @@ impl Display {
+             highlighted_hint_age: Default::default(),
+             vi_highlighted_hint: Default::default(),
+             highlighted_hint: Default::default(),
++            pending_paste: None,
+             hint_mouse_point: Default::default(),
+             pending_update: Default::default(),
+             cursor_hidden: Default::default(),
+diff --git a/alacritty/src/event.rs b/alacritty/src/event.rs
+index 46ecdadd..f080b071 100644
+--- a/alacritty/src/event.rs
++++ b/alacritty/src/event.rs
+@@ -59,7 +59,7 @@ use crate::display::window::{ImeInhibitor, Window};
+ use crate::display::{Display, Preedit, SizeInfo};
+ use crate::input::{self, ActionContext as _, FONT_SIZE_STEP};
+ use crate::logging::{LOG_TARGET_CONFIG, LOG_TARGET_WINIT};
+-use crate::message_bar::{Message, MessageBuffer};
++use crate::message_bar::{Message, MessageBuffer, MessageType};
+ #[cfg(unix)]
+ use crate::polling::ipc::{self, SocketReply};
+ use crate::scheduler::{Scheduler, TimerId, Topic};
+@@ -1365,8 +1365,36 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
+         }
+     }
+ 
+-    /// Paste a text into the terminal.
++    /// Paste a text into the terminal. Under Lapin, several lines wait for Enter first.
+     fn paste(&mut self, text: &str, bracketed: bool) {
++        if crate::lapin::enabled()
++            && text.contains(['\n', '\r'])
++            && !self.search_active()
++            && !self.inline_search_state.char_pending
++        {
++            let lines = text.lines().count();
++            self.display.pending_paste = Some((text.to_owned(), bracketed));
++            let mut message = Message::new(
++                format!("Paste {lines} lines? Press Enter to paste, any other key to cancel."),
++                MessageType::Warning,
++            );
++            message.set_target(crate::lapin::PASTE_TARGET.to_owned());
++            self.message_buffer.push(message);
++            *self.dirty = true;
++            return;
++        }
++
++        self.paste_now(text, bracketed);
++    }
++
++    fn take_pending_paste(&mut self) -> Option<(String, bool)> {
++        let pending = self.display.pending_paste.take()?;
++        self.message_buffer.remove_target(crate::lapin::PASTE_TARGET);
++        *self.dirty = true;
++        Some(pending)
++    }
++
++    fn paste_now(&mut self, text: &str, bracketed: bool) {
+         if self.search_active() {
+             for c in text.chars() {
+                 self.search_input(c);
+diff --git a/alacritty/src/input/keyboard.rs b/alacritty/src/input/keyboard.rs
+index fa57b744..071507ba 100644
+--- a/alacritty/src/input/keyboard.rs
++++ b/alacritty/src/input/keyboard.rs
+@@ -36,6 +36,15 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
+             return;
+         }
+ 
++        // A multi-line paste waiting for confirmation: Enter pastes it, any other key cancels it
++        // and is handled as usual.
++        if let Some((text, bracketed)) = self.ctx.take_pending_paste()
++            && key.logical_key == Key::Named(NamedKey::Enter)
++        {
++            self.ctx.paste_now(&text, bracketed);
++            return;
++        }
++
+         let text = key.text_with_all_modifiers().unwrap_or_default();
+ 
+         // All key bindings are disabled while a hint is being selected.
+diff --git a/alacritty/src/input/mod.rs b/alacritty/src/input/mod.rs
+index 79873545..e512eee0 100644
+--- a/alacritty/src/input/mod.rs
++++ b/alacritty/src/input/mod.rs
+@@ -138,6 +138,12 @@ pub trait ActionContext<T: EventListener> {
+     fn semantic_word(&self, point: Point) -> String;
+     fn on_terminal_input_start(&mut self) {}
+     fn paste(&mut self, _text: &str, _bracketed: bool) {}
++    /// Pastes right away, without the Lapin confirmation for several lines.
++    fn paste_now(&mut self, _text: &str, _bracketed: bool) {}
++    /// Takes the multi-line paste waiting for confirmation, if any.
++    fn take_pending_paste(&mut self) -> Option<(String, bool)> {
++        None
++    }
+     fn spawn_daemon<I, S>(&self, _program: &str, _args: I)
+     where
+         I: IntoIterator<Item = S> + Debug + Copy,
+diff --git a/alacritty/src/lapin.rs b/alacritty/src/lapin.rs
+index e0053fe3..69ad0ddf 100644
+--- a/alacritty/src/lapin.rs
++++ b/alacritty/src/lapin.rs
+@@ -24,3 +24,6 @@ pub fn enabled() -> bool {
+     env::var("XDG_CURRENT_DESKTOP")
+         .is_ok_and(|desktops| desktops.split([':', ';']).any(|d| d == "LapinUX"))
+ }
++
++/// Message bar target of the confirmation shown before a multi-line paste.
++pub const PASTE_TARGET: &str = "lapin-paste";
+-- 
+2.56.1
+

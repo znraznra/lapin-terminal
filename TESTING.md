@@ -36,6 +36,7 @@ The `-f` matters after a `git pull`: the version number stays the same, and `mak
 - **Opening**: from the menu, with and without another Alacritty setup installed. The window is called Terminal and your own `~/.config/alacritty` is untouched.
 - **Inside a Lapin session**: the Lapin look appears. Outside it, in COSMIC's own session, Terminal behaves like stock Alacritty.
 - **Everyday use**: typing, copy and paste, scrollback, resizing, a full-screen program such as `htop`, and closing with a program still running.
+- **Multi-line paste** (inside a Lapin session): copy three lines, paste them. The message bar should ask to confirm; Enter pastes, any other key cancels. A single line should paste at once.
 
 When you report what you saw, say which items you checked and what you did not check.
 
