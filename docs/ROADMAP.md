@@ -10,7 +10,7 @@ Terminal is new. Today it is Alacritty under Lapin's own names. The next steps, 
 - **A title bar and a menu bar** with the usual File, Edit, View and Help entries.
 - **A Settings window** instead of editing `terminal.toml` by hand: font, colours, shell, scrollback.
 - **Colour schemes and profiles**, including a light and a dark default that follow the desktop.
-- **Safer paste**: a warning before pasting several lines, and the usual right-click menu.
+- **Right-click menu** with the usual copy and paste entries. The warning before a multi-line paste is in place.
 - **Search in the scrollback** with highlighted matches.
 
 ## Waiting for a real display
