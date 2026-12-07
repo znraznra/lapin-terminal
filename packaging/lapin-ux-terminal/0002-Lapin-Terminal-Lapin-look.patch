@@ -1,0 +1,2405 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Znra <arnz.lee16@gmail.com>
+Date: Mon, 7 Dec 2026 21:47:28 +0800
+Subject: [PATCH 2/3] Lapin Terminal: Lapin look
+
+In a Lapin session (XDG_CURRENT_DESKTOP contains LapinUX, or
+LAPIN_UX_TERMINAL=1) the window follows the Lapin Terminal design: its
+own title bar with the app icon on the left, window tabs with a new-tab
+button and profile menu, a status bar, a Settings sheet (appearance,
+colour schemes, font, line spacing, scrollback, shell) and an About
+window. The light and dark Lapin schemes follow the system theme unless
+the user picks one.
+
+Outside a Lapin session nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Cargo.toml            |    2 +-
+ src/config.rs         |   47 +-
+ src/lapin.rs          | 1817 +++++++++++++++++++++++++++++++++++++++++
+ src/main.rs           |  126 ++-
+ src/shortcuts.rs      |    8 +
+ src/terminal.rs       |   16 +-
+ src/terminal_box.rs   |   22 +
+ src/terminal_theme.rs |   22 +
+ 8 files changed, 2022 insertions(+), 38 deletions(-)
+ create mode 100644 src/lapin.rs
+
+diff --git a/Cargo.toml b/Cargo.toml
+index c2d4b96..25fe111 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,7 +22,7 @@ regex = "1"
+ ron = "0.11"
+ serde = { version = "1", features = ["serde_derive"] }
+ shlex = "1"
+-tokio = { version = "1", features = ["sync"] }
++tokio = { version = "1", features = ["sync", "time"] }
+ # CLI arguments
+ clap_lex = "0.7"
+ # Internationalization
+diff --git a/src/config.rs b/src/config.rs
+index caedf4d..6ce0e67 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -26,6 +26,14 @@ pub enum AppTheme {
+ 
+ impl AppTheme {
+     pub fn theme(&self) -> theme::Theme {
++        if crate::lapin::enabled() {
++            let is_dark = match self {
++                Self::Dark => true,
++                Self::Light => false,
++                Self::System => crate::lapin::system_is_dark(),
++            };
++            return crate::lapin::ui_theme(is_dark);
++        }
+         match self {
+             Self::Dark => {
+                 let mut t = theme::system_dark();
+@@ -241,6 +249,27 @@ pub struct Config {
+     pub default_profile: Option<ProfileId>,
+     #[serde(default)]
+     pub shortcuts_custom: Shortcuts,
++    /// Line height as a multiple of the font size, times 100.
++    #[serde(default = "default_line_spacing_x100")]
++    pub line_spacing_x100: u16,
++    /// Lines kept in the scrollback of each terminal.
++    #[serde(default = "default_scrollback_lines")]
++    pub scrollback_lines: u32,
++    /// Lapin Terminal: the shell for new tabs. Empty means the login shell.
++    #[serde(default)]
++    pub lapin_shell: String,
++}
++
++fn default_line_spacing_x100() -> u16 {
++    if crate::lapin::enabled() { 150 } else { 140 }
++}
++
++fn default_scrollback_lines() -> u32 {
++    if crate::lapin::enabled() {
++        10_000
++    } else {
++        100_000
++    }
+ }
+ 
+ impl Default for Config {
+@@ -267,11 +296,24 @@ impl Default for Config {
+             use_bright_bold: false,
+             default_profile: None,
+             shortcuts_custom: Shortcuts::default(),
++            line_spacing_x100: default_line_spacing_x100(),
++            scrollback_lines: default_scrollback_lines(),
++            lapin_shell: String::new(),
+         }
++        .lapin_defaults()
+     }
+ }
+ 
+ impl Config {
++    /// Lapin Terminal: in the Lapin session, start from the Lapin colour schemes.
++    fn lapin_defaults(mut self) -> Self {
++        if crate::lapin::enabled() {
++            self.syntax_theme_dark = crate::lapin::SCHEME_DARK.to_string();
++            self.syntax_theme_light = crate::lapin::SCHEME_LIGHT.to_string();
++        }
++        self
++    }
++
+     pub fn color_schemes(
+         &self,
+         color_scheme_kind: ColorSchemeKind,
+@@ -339,7 +381,8 @@ impl Config {
+     // Calculate metrics from font size
+     pub fn metrics(&self, zoom_adj: i8) -> Metrics {
+         let font_size = self.font_size_adjusted(zoom_adj);
+-        let line_height = (font_size * 1.4).ceil();
++        let spacing = f32::from(self.line_spacing_x100.clamp(100, 300)) / 100.0;
++        let line_height = (font_size * spacing).ceil();
+         Metrics::new(font_size, line_height)
+     }
+ 
+@@ -371,6 +414,8 @@ impl Config {
+         color_scheme_kind: ColorSchemeKind,
+         profile_id_opt: Option<ProfileId>,
+     ) -> (String, ColorSchemeKind) {
++        // Lapin Terminal: the colour scheme is one setting for the whole window.
++        let profile_id_opt = profile_id_opt.filter(|_| !crate::lapin::enabled());
+         let theme_name = match profile_id_opt.and_then(|profile_id| self.profiles.get(&profile_id))
+         {
+             Some(profile) => match color_scheme_kind {
+diff --git a/src/lapin.rs b/src/lapin.rs
+new file mode 100644
+index 0000000..e42baac
+--- /dev/null
++++ b/src/lapin.rs
+@@ -0,0 +1,1817 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++//! Lapin Terminal: the window look used inside the Lapin UX session.
++//!
++//! Outside the Lapin session nothing in this module is used and the program
++//! behaves like COSMIC Terminal under its own names.
++
++use alacritty_terminal::{event::Event as TermEvent, tty};
++use cosmic::Application;
++use cosmic::{
++    Element, action,
++    app::Task,
++    cosmic_theme::{
++        CornerRadii, ThemeBuilder, ThemeMode,
++        palette::{Srgb, Srgba},
++    },
++    iced::{
++        Alignment, Background, Border, Color, Font, Length, Padding, Shadow, Vector,
++        border::Radius,
++        font::Weight,
++        widget::{opaque, stack},
++        window,
++    },
++    theme,
++    widget::{self, button, container, mouse_area, pane_grid, segmented_button, text},
++};
++use std::{
++    collections::HashMap,
++    mem,
++    sync::{Arc, Mutex, OnceLock},
++    time::Duration,
++};
++
++use crate::{
++    App, ContextPage, Message,
++    config::{AppTheme, ColorSchemeKind, Config, ProfileId},
++    terminal::{Terminal, TerminalPaneGrid},
++};
++
++/// True inside the Lapin session, or when `LAPIN_UX_TERMINAL=1`.
++pub fn enabled() -> bool {
++    static ENABLED: OnceLock<bool> = OnceLock::new();
++    *ENABLED.get_or_init(|| {
++        std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.contains("LapinUX"))
++            || std::env::var("LAPIN_UX_TERMINAL").is_ok_and(|v| v == "1")
++    })
++}
++
++pub const SCHEME_LIGHT: &str = "Lapin Light";
++pub const SCHEME_DARK: &str = "Lapin Dark";
++pub const SCHEME_PAPER: &str = "Lapin Paper";
++
++pub struct Scheme {
++    pub name: &'static str,
++    pub label: &'static str,
++    pub kind: ColorSchemeKind,
++    pub bg: [u8; 3],
++    pub fg: [u8; 3],
++    pub dim: [u8; 3],
++    pub accent: [u8; 3],
++}
++
++pub const SCHEMES: [Scheme; 3] = [
++    Scheme {
++        name: SCHEME_LIGHT,
++        label: "Light",
++        kind: ColorSchemeKind::Light,
++        bg: [0xfb, 0xfb, 0xf9],
++        fg: [0x1d, 0x24, 0x20],
++        dim: [0x7b, 0x84, 0x7f],
++        accent: [0x1a, 0x6f, 0xc4],
++    },
++    Scheme {
++        name: SCHEME_DARK,
++        label: "Dark",
++        kind: ColorSchemeKind::Dark,
++        bg: [0x12, 0x16, 0x0f],
++        fg: [0xd7, 0xe0, 0xd8],
++        dim: [0x7f, 0x8b, 0x83],
++        accent: [0x4c, 0xa0, 0xe8],
++    },
++    Scheme {
++        name: SCHEME_PAPER,
++        label: "Paper",
++        kind: ColorSchemeKind::Light,
++        bg: [0xf7, 0xf1, 0xe3],
++        fg: [0x3b, 0x32, 0x24],
++        dim: [0x8a, 0x7d, 0x68],
++        accent: [0x1a, 0x6f, 0xc4],
++    },
++];
++
++const fn rgb(c: u32) -> Color {
++    Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
++}
++
++fn rgb3(c: [u8; 3]) -> Color {
++    Color::from_rgb8(c[0], c[1], c[2])
++}
++
++fn alpha(c: Color, a: f32) -> Color {
++    Color { a, ..c }
++}
++
++/// The window colours around the terminal.
++#[derive(Clone, Copy)]
++pub struct Palette {
++    pub bg: Color,
++    pub surface: Color,
++    pub header: Color,
++    pub fg: Color,
++    pub muted: Color,
++    pub line: Color,
++    pub accent: Color,
++    pub accent_fg: Color,
++}
++
++pub fn palette(dark: bool) -> Palette {
++    if dark {
++        Palette {
++            bg: rgb(0x171b19),
++            surface: rgb(0x1f2421),
++            header: rgb(0x1b201d),
++            fg: rgb(0xe4e9e5),
++            muted: rgb(0x94a09a),
++            line: rgb(0x323a35),
++            accent: rgb(0x4ca0e8),
++            accent_fg: rgb(0x0f1512),
++        }
++    } else {
++        Palette {
++            bg: rgb(0xf4f5f3),
++            surface: rgb(0xffffff),
++            header: rgb(0xe9ebe8),
++            fg: rgb(0x1d2420),
++            muted: rgb(0x6b746f),
++            line: rgb(0xd3d8d3),
++            accent: rgb(0x1a6fc4),
++            accent_fg: rgb(0xffffff),
++        }
++    }
++}
++
++fn srgb(c: Color) -> Srgb {
++    Srgb::new(c.r, c.g, c.b)
++}
++
++fn srgba(c: Color) -> Srgba {
++    Srgba::new(c.r, c.g, c.b, c.a)
++}
++
++/// The application theme in the Lapin session, so menus, dropdowns and
++/// sliders match the window.
++pub fn ui_theme(dark: bool) -> cosmic::Theme {
++    let p = palette(dark);
++    let builder = if dark {
++        ThemeBuilder::dark()
++    } else {
++        ThemeBuilder::light()
++    };
++    let theme = builder
++        .accent(srgb(p.accent))
++        .bg_color(srgba(p.bg))
++        .primary_container_bg(srgba(p.surface))
++        .corner_radii(CornerRadii {
++            radius_0: [0.0; 4],
++            radius_xs: [4.0; 4],
++            radius_s: [6.0; 4],
++            radius_m: [8.0; 4],
++            radius_l: [10.0; 4],
++            radius_xl: [14.0; 4],
++        })
++        .build();
++    cosmic::Theme::custom(Arc::new(theme))
++}
++
++/// The desktop's light or dark setting. Read only.
++pub fn system_is_dark() -> bool {
++    ThemeMode::config()
++        .ok()
++        .and_then(|cfg| ThemeMode::is_dark(&cfg).ok())
++        .unwrap_or(true)
++}
++
++/// Which of the three schemes is showing.
++pub fn current_scheme(config: &Config, dark: bool) -> usize {
++    let name = if dark {
++        &config.syntax_theme_dark
++    } else {
++        &config.syntax_theme_light
++    };
++    SCHEMES
++        .iter()
++        .position(|s| s.name == name)
++        .unwrap_or(if dark { 1 } else { 0 })
++}
++
++/// Shells listed in `/etc/shells`, by name.
++pub fn shells() -> Vec<(String, String)> {
++    let mut out: Vec<(String, String)> = Vec::new();
++    if let Ok(list) = std::fs::read_to_string("/etc/shells") {
++        for line in list.lines().map(str::trim) {
++            if !line.starts_with('/') || line.ends_with("nologin") || line.ends_with("/false") {
++                continue;
++            }
++            let name = line.rsplit('/').next().unwrap_or(line).to_string();
++            if !out.iter().any(|(n, _)| *n == name) {
++                out.push((name, line.to_string()));
++            }
++        }
++    }
++    out.sort_by(|a, b| a.0.cmp(&b.0));
++    out
++}
++
++fn login_shell_name() -> String {
++    std::env::var("SHELL")
++        .ok()
++        .and_then(|s| s.rsplit('/').next().map(str::to_string))
++        .unwrap_or_else(|| String::from("sh"))
++}
++
++/// The shell picked in Settings, if any. Empty means the login shell.
++pub fn shell(config: &Config) -> Option<tty::Shell> {
++    (enabled() && !config.lapin_shell.is_empty())
++        .then(|| tty::Shell::new(config.lapin_shell.clone(), Vec::new()))
++}
++
++fn dummy_grid() -> TerminalPaneGrid {
++    TerminalPaneGrid::new(segmented_button::ModelBuilder::default().build())
++}
++
++/// One tab of the window. Each holds its own split panes.
++pub struct WinTab {
++    id: u32,
++    grid: TerminalPaneGrid,
++    terminal_ids: HashMap<pane_grid::Pane, widget::Id>,
++}
++
++impl WinTab {
++    fn new(id: u32) -> Self {
++        Self {
++            id,
++            grid: dummy_grid(),
++            terminal_ids: HashMap::new(),
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum Sheet {
++    None,
++    Settings,
++    About,
++}
++
++#[derive(Clone, Copy, Debug)]
++pub enum MenuAction {
++    NewTab,
++    SplitRight,
++    SplitDown,
++    ClosePane,
++    Settings,
++    About,
++}
++
++#[derive(Clone, Debug)]
++pub enum Msg {
++    Activate(usize),
++    CloseTab(usize),
++    NewTab,
++    ToggleMenu,
++    CloseMenu,
++    Menu(MenuAction),
++    OpenSheet(Sheet),
++    CloseSheet,
++    Drag,
++    Minimize,
++    ToggleMaximize,
++    CloseWindow,
++    Profile(usize),
++    Shell(usize),
++    Follow(bool),
++    Scheme(usize),
++    FontSize(u16),
++    LineSpacing(u16),
++    ScrollbackInput(String),
++    Reset,
++    ToastDone(u64),
++}
++
++/// The live grid of the current tab sits in `App::pane_model` and
++/// `App::terminal_ids`; `tabs[current]` holds an empty placeholder.
++pub struct State {
++    tabs: Vec<WinTab>,
++    current: usize,
++    next_id: u32,
++    menu_open: bool,
++    sheet: Sheet,
++    toast: Option<(u64, String)>,
++    toast_seq: u64,
++    shells: Vec<(String, String)>,
++    scrollback_text: String,
++    pub dark: bool,
++}
++
++impl Default for State {
++    fn default() -> Self {
++        Self {
++            tabs: vec![WinTab::new(0)],
++            current: 0,
++            next_id: 1,
++            menu_open: false,
++            sheet: Sheet::None,
++            toast: None,
++            toast_seq: 0,
++            shells: shells(),
++            scrollback_text: String::new(),
++            dark: system_is_dark(),
++        }
++    }
++}
++
++impl State {
++    pub fn active_id(&self) -> u32 {
++        self.tabs[self.current].id
++    }
++
++    /// The grids of the tabs that are not showing.
++    pub fn grids(&self) -> impl Iterator<Item = &TerminalPaneGrid> {
++        let current = self.current;
++        self.tabs
++            .iter()
++            .enumerate()
++            .filter(move |(i, _)| *i != current)
++            .map(|(_, t)| &t.grid)
++    }
++
++    pub fn overlay_open(&self) -> bool {
++        self.menu_open || self.sheet != Sheet::None
++    }
++
++    pub fn close_overlay(&mut self) -> bool {
++        if self.sheet != Sheet::None {
++            self.sheet = Sheet::None;
++            true
++        } else if self.menu_open {
++            self.menu_open = false;
++            true
++        } else {
++            false
++        }
++    }
++}
++
++impl App {
++    fn lapin(&mut self) -> &mut State {
++        self.lapin.as_mut().expect("Lapin state")
++    }
++
++    fn lapin_swap(&mut self) {
++        let Some(lapin) = self.lapin.as_mut() else {
++            return;
++        };
++        let tab = &mut lapin.tabs[lapin.current];
++        mem::swap(&mut self.pane_model, &mut tab.grid);
++        mem::swap(&mut self.terminal_ids, &mut tab.terminal_ids);
++    }
++
++    fn lapin_switch(&mut self, j: usize) {
++        if j == self.lapin().current || j >= self.lapin().tabs.len() {
++            return;
++        }
++        self.lapin_swap();
++        self.lapin().current = j;
++        self.lapin_swap();
++    }
++
++    fn lapin_new_tab(&mut self, profile: Option<ProfileId>) -> Task<Message> {
++        let lapin = self.lapin();
++        let id = lapin.next_id;
++        lapin.next_id += 1;
++        lapin.tabs.push(WinTab::new(id));
++        let j = lapin.tabs.len() - 1;
++        lapin.menu_open = false;
++        self.lapin_switch(j);
++
++        self.pane_model = dummy_grid();
++        self.terminal_ids = HashMap::from([(self.pane_model.focused(), widget::Id::unique())]);
++        let pane = self.pane_model.focused();
++        self.create_and_focus_new_terminal(pane, profile, false)
++    }
++
++    fn lapin_toast(&mut self, message: impl Into<String>) -> Task<Message> {
++        let lapin = self.lapin();
++        lapin.toast_seq += 1;
++        let seq = lapin.toast_seq;
++        lapin.toast = Some((seq, message.into()));
++        cosmic::task::future(async move {
++            tokio::time::sleep(Duration::from_millis(1800)).await;
++            action::app(Message::Lapin(Msg::ToastDone(seq)))
++        })
++    }
++
++    /// Closes one terminal. A pane with no terminal left closes, and a tab
++    /// with no pane left closes.
++    fn lapin_close(
++        &mut self,
++        entity_opt: Option<segmented_button::Entity>,
++        exit: bool,
++    ) -> Task<Message> {
++        let found = match entity_opt {
++            Some(entity) => self
++                .pane_model
++                .panes
++                .iter()
++                .find(|(_, model)| model.contains_item(entity))
++                .map(|(pane, _)| (*pane, entity)),
++            None => {
++                let pane = self.pane_model.focused();
++                self.pane_model
++                    .panes
++                    .get(pane)
++                    .map(|model| (pane, model.active()))
++            }
++        };
++        let Some((pane, entity)) = found else {
++            return Task::none();
++        };
++
++        let only_entity = self
++            .pane_model
++            .panes
++            .get(pane)
++            .is_some_and(|m| m.iter().count() <= 1);
++        let only_pane = self.pane_model.panes.panes.len() <= 1;
++        let only_tab = self.lapin().tabs.len() <= 1;
++
++        if only_entity && only_pane && only_tab {
++            if exit {
++                if let Some(window_id) = self.core.main_window_id() {
++                    return window::close(window_id);
++                }
++                return Task::none();
++            }
++            return self.lapin_toast("The last tab stays open. Close the window to quit.");
++        }
++
++        if let Some(model) = self.pane_model.panes.get_mut(pane) {
++            if entity == model.active()
++                && let Some(position) = model.position(entity)
++            {
++                if position > 0 {
++                    model.activate_position(position - 1);
++                } else {
++                    model.activate_position(position + 1);
++                }
++            }
++            model.remove(entity);
++        }
++
++        if only_entity {
++            let was_focused = self.pane_model.focused() == pane;
++            if let Some((_model, sibling)) = self.pane_model.panes.close(pane) {
++                self.terminal_ids.remove(&pane);
++                if was_focused {
++                    self.pane_model.set_focus(sibling);
++                }
++            } else {
++                return self.lapin_drop_current_tab();
++            }
++        }
++
++        self.update_title(None)
++    }
++
++    /// Removes the current tab, whose last pane just closed.
++    fn lapin_drop_current_tab(&mut self) -> Task<Message> {
++        let lapin = self.lapin();
++        if lapin.tabs.len() <= 1 {
++            return Task::none();
++        }
++        let cur = lapin.current;
++        lapin.tabs.remove(cur);
++        let j = cur.min(lapin.tabs.len() - 1);
++        lapin.current = j;
++        // The live grid is the dead tab's; take tab j's and drop the old one.
++        self.lapin_swap();
++        let tab = &mut self.lapin().tabs[j];
++        tab.grid = dummy_grid();
++        tab.terminal_ids.clear();
++        self.update_title(None)
++    }
++
++    /// Closes a whole tab with all its panes.
++    fn lapin_close_tab(&mut self, i: usize) -> Task<Message> {
++        let lapin = self.lapin();
++        if i >= lapin.tabs.len() {
++            return Task::none();
++        }
++        if lapin.tabs.len() <= 1 {
++            return self.lapin_toast("The last tab stays open. Close the window to quit.");
++        }
++        if i == lapin.current {
++            return self.lapin_drop_current_tab();
++        }
++        lapin.tabs.remove(i);
++        if i < lapin.current {
++            lapin.current -= 1;
++        }
++        Task::none()
++    }
++
++    /// Runs `f` with tab `id` made current, then goes back.
++    fn lapin_in_tab(
++        &mut self,
++        id: u32,
++        f: impl FnOnce(&mut Self) -> Task<Message>,
++    ) -> Task<Message> {
++        let Some(j) = self.lapin().tabs.iter().position(|t| t.id == id) else {
++            return Task::none();
++        };
++        let back = self.lapin().active_id();
++        self.lapin_switch(j);
++        let task = f(self);
++        if let Some(k) = self.lapin().tabs.iter().position(|t| t.id == back) {
++            self.lapin_switch(k);
++        }
++        task.chain(self.update_title(None))
++    }
++
++    fn lapin_activate(&mut self, j: usize) -> Task<Message> {
++        self.lapin().menu_open = false;
++        self.lapin_switch(j);
++        self.update_title(None)
++    }
++
++    /// Takes the messages the Lapin window handles differently. Everything
++    /// else goes on to the usual handler.
++    pub fn lapin_intercept(&mut self, message: Message) -> Result<Task<Message>, Message> {
++        if self.lapin.is_none() {
++            return Err(message);
++        }
++        match message {
++            Message::Lapin(msg) => Ok(self.lapin_update(msg)),
++            Message::TermEvent(tab, pane, entity, event) if tab != self.lapin().active_id() => {
++                Ok(self.lapin_in_tab(tab, move |app| match event {
++                    TermEvent::Exit => app.lapin_close(Some(entity), true),
++                    event => app.update(Message::TermEvent(tab, pane, entity, event)),
++                }))
++            }
++            Message::TermEvent(_, _, entity, TermEvent::Exit) => {
++                Ok(self.lapin_close(Some(entity), true))
++            }
++            Message::TabClose(entity_opt) => Ok(self.lapin_close(entity_opt, false)),
++            Message::TabNew => {
++                let profile = self.get_default_profile();
++                Ok(self.lapin_new_tab(profile))
++            }
++            Message::TabNewNoProfile => Ok(self.lapin_new_tab(None)),
++            Message::TabNext => {
++                let lapin = self.lapin();
++                let j = (lapin.current + 1) % lapin.tabs.len();
++                Ok(self.lapin_activate(j))
++            }
++            Message::TabPrev => {
++                let lapin = self.lapin();
++                let len = lapin.tabs.len();
++                let j = (lapin.current + len - 1) % len;
++                Ok(self.lapin_activate(j))
++            }
++            Message::TabActivateJump(pos) => {
++                let len = self.lapin().tabs.len();
++                let j = if pos >= 8 { len - 1 } else { pos.min(len - 1) };
++                Ok(self.lapin_activate(j))
++            }
++            Message::ToggleContextPage(ContextPage::Settings) => {
++                Ok(self.lapin_update(Msg::OpenSheet(Sheet::Settings)))
++            }
++            Message::ToggleContextPage(ContextPage::About) => {
++                Ok(self.lapin_update(Msg::OpenSheet(Sheet::About)))
++            }
++            other => Err(other),
++        }
++    }
++
++    fn lapin_update(&mut self, msg: Msg) -> Task<Message> {
++        macro_rules! config_set {
++            ($name: ident, $value: expr) => {
++                match &self.config_handler {
++                    Some(config_handler) => {
++                        if let Err(err) =
++                            paste::paste! { self.config.[<set_ $name>](config_handler, $value) }
++                        {
++                            log::warn!("failed to save config {:?}: {}", stringify!($name), err);
++                        }
++                    }
++                    None => {
++                        self.config.$name = $value;
++                    }
++                }
++            };
++        }
++
++        match msg {
++            Msg::Activate(j) => return self.lapin_activate(j),
++            Msg::CloseTab(i) => return self.lapin_close_tab(i),
++            Msg::NewTab => return self.update(Message::TabNew),
++            Msg::ToggleMenu => {
++                let lapin = self.lapin();
++                lapin.menu_open = !lapin.menu_open;
++            }
++            Msg::CloseMenu => {
++                self.lapin().menu_open = false;
++                return self.update_focus();
++            }
++            Msg::Menu(action) => {
++                self.lapin().menu_open = false;
++                return match action {
++                    MenuAction::NewTab => self.update(Message::TabNew),
++                    MenuAction::SplitRight => {
++                        self.update(Message::PaneSplit(pane_grid::Axis::Vertical))
++                    }
++                    MenuAction::SplitDown => {
++                        self.update(Message::PaneSplit(pane_grid::Axis::Horizontal))
++                    }
++                    MenuAction::ClosePane => self.update(Message::TabClose(None)),
++                    MenuAction::Settings => self.lapin_update(Msg::OpenSheet(Sheet::Settings)),
++                    MenuAction::About => self.lapin_update(Msg::OpenSheet(Sheet::About)),
++                };
++            }
++            Msg::OpenSheet(sheet) => {
++                let scrollback = self.config.scrollback_lines.to_string();
++                let lapin = self.lapin();
++                lapin.menu_open = false;
++                lapin.sheet = sheet;
++                if sheet == Sheet::Settings {
++                    lapin.scrollback_text = scrollback;
++                }
++            }
++            Msg::CloseSheet => {
++                self.lapin().sheet = Sheet::None;
++                return self.update_focus();
++            }
++            Msg::Drag => return self.core.drag(None),
++            Msg::Minimize => return self.core.minimize(None),
++            Msg::ToggleMaximize => return self.core.toggle_maximize(None),
++            Msg::CloseWindow => {
++                if let Some(window_id) = self.core.main_window_id() {
++                    return window::close(window_id);
++                }
++            }
++            Msg::Profile(i) => {
++                let names = self.config.profile_names();
++                let (label, id) = match i.checked_sub(1).and_then(|k| names.get(k)) {
++                    Some((name, id)) => (name.clone(), Some(*id)),
++                    None => (String::from("Default"), None),
++                };
++                config_set!(default_profile, id);
++                return Task::batch([
++                    self.update_config(),
++                    self.lapin_toast(format!("Profile set to {label}")),
++                ]);
++            }
++            Msg::Shell(i) => {
++                let lapin = self.lapin.as_ref().expect("Lapin state");
++                if let Some((name, path)) = lapin.shells.get(i) {
++                    let value = if *name == login_shell_name() {
++                        String::new()
++                    } else {
++                        path.clone()
++                    };
++                    config_set!(lapin_shell, value);
++                }
++                return self.update_config();
++            }
++            Msg::Follow(on) => {
++                if on {
++                    config_set!(app_theme, AppTheme::System);
++                    config_set!(syntax_theme_light, SCHEME_LIGHT.to_string());
++                    config_set!(syntax_theme_dark, SCHEME_DARK.to_string());
++                } else {
++                    let theme = if self.lapin().dark {
++                        AppTheme::Dark
++                    } else {
++                        AppTheme::Light
++                    };
++                    config_set!(app_theme, theme);
++                }
++                return Task::batch([
++                    self.update_config(),
++                    self.lapin_toast(if on {
++                        "Colours follow the system"
++                    } else {
++                        "Colours are fixed"
++                    }),
++                ]);
++            }
++            Msg::Scheme(i) => {
++                let Some(scheme) = SCHEMES.get(i) else {
++                    return Task::none();
++                };
++                match scheme.kind {
++                    ColorSchemeKind::Dark => {
++                        config_set!(app_theme, AppTheme::Dark);
++                        config_set!(syntax_theme_dark, scheme.name.to_string());
++                    }
++                    ColorSchemeKind::Light => {
++                        config_set!(app_theme, AppTheme::Light);
++                        config_set!(syntax_theme_light, scheme.name.to_string());
++                    }
++                }
++                return self.update_config();
++            }
++            Msg::FontSize(size) => {
++                config_set!(font_size, size.clamp(9, 22));
++                return self.update_config();
++            }
++            Msg::LineSpacing(value) => {
++                config_set!(line_spacing_x100, value.clamp(110, 200));
++                return self.update_config();
++            }
++            Msg::ScrollbackInput(input) => {
++                let digits: String = input.chars().filter(char::is_ascii_digit).take(7).collect();
++                self.lapin().scrollback_text = digits.clone();
++                if let Ok(lines) = digits.parse::<u32>()
++                    && lines > 0
++                {
++                    config_set!(scrollback_lines, lines);
++                    return self.update_config();
++                }
++            }
++            Msg::Reset => {
++                config_set!(app_theme, AppTheme::System);
++                config_set!(syntax_theme_light, SCHEME_LIGHT.to_string());
++                config_set!(syntax_theme_dark, SCHEME_DARK.to_string());
++                config_set!(font_size, 14);
++                config_set!(line_spacing_x100, 150);
++                config_set!(default_profile, None);
++                config_set!(lapin_shell, String::new());
++                config_set!(scrollback_lines, 10_000);
++                self.lapin().scrollback_text = String::from("10000");
++                return Task::batch([self.update_config(), self.lapin_toast("Settings reset")]);
++            }
++            Msg::ToastDone(seq) => {
++                let lapin = self.lapin();
++                if lapin.toast.as_ref().is_some_and(|(s, _)| *s == seq) {
++                    lapin.toast = None;
++                }
++            }
++        }
++        Task::none()
++    }
++
++    // ------------------------------------------------------------------ view
++
++    fn lapin_grid(&self, i: usize) -> &TerminalPaneGrid {
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++        if i == lapin.current {
++            &self.pane_model
++        } else {
++            &lapin.tabs[i].grid
++        }
++    }
++
++    fn lapin_tab_title(&self, i: usize) -> String {
++        self.lapin_grid(i)
++            .active()
++            .and_then(|model| model.text(model.active()))
++            .filter(|t| !t.is_empty())
++            .unwrap_or("Terminal")
++            .to_string()
++    }
++
++    fn lapin_profile_label(&self) -> String {
++        self.pane_model
++            .active()
++            .and_then(|model| model.data::<Mutex<Terminal>>(model.active()))
++            .and_then(|t| t.lock().unwrap().profile_id_opt)
++            .and_then(|id| self.config.profiles.get(&id))
++            .map_or_else(|| String::from("Default"), |p| p.name.clone())
++    }
++
++    /// The whole Lapin window around the terminal panes.
++    pub fn lapin_view<'a>(&'a self, grid: Element<'a, Message>) -> Element<'a, Message> {
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++        let p = palette(lapin.dark);
++        let scheme = &SCHEMES[current_scheme(&self.config, lapin.dark)];
++
++        let body = widget::container(grid)
++            .width(Length::Fill)
++            .height(Length::Fill)
++            .class(bg_class(p.line, None));
++
++        let main = widget::column::with_children(vec![
++            self.lapin_title_bar(p),
++            self.lapin_header(p, scheme),
++            body.into(),
++            self.lapin_status_bar(p),
++        ])
++        .width(Length::Fill)
++        .height(Length::Fill);
++
++        let mut layers: Vec<Element<'a, Message>> = vec![main.into()];
++
++        if lapin.menu_open {
++            layers.push(
++                mouse_area(
++                    widget::Space::new()
++                        .width(Length::Fill)
++                        .height(Length::Fill),
++                )
++                .on_press(Message::Lapin(Msg::CloseMenu))
++                .into(),
++            );
++            layers.push(
++                widget::container(opaque(self.lapin_menu(p)))
++                    .width(Length::Fill)
++                    .align_x(Alignment::End)
++                    .padding(Padding {
++                        top: 82.0,
++                        right: 8.0,
++                        bottom: 0.0,
++                        left: 0.0,
++                    })
++                    .into(),
++            );
++        }
++
++        match lapin.sheet {
++            Sheet::None => {}
++            sheet => {
++                let content = match sheet {
++                    Sheet::Settings => self.lapin_settings(p),
++                    _ => self.lapin_about(p),
++                };
++                layers.push(
++                    mouse_area(
++                        widget::container(opaque(content))
++                            .width(Length::Fill)
++                            .height(Length::Fill)
++                            .padding(16)
++                            .align_x(Alignment::Center)
++                            .align_y(Alignment::Center)
++                            .class(bg_class(Color::from_rgba(0.0, 0.0, 0.0, 0.32), None)),
++                    )
++                    .on_press(Message::Lapin(Msg::CloseSheet))
++                    .into(),
++                );
++            }
++        }
++
++        if let Some((_, toast)) = &lapin.toast {
++            layers.push(
++                widget::container(
++                    widget::container(label(toast.as_str(), 13.0, p.bg))
++                        .padding([8, 14])
++                        .class(boxed(p.fg, None, 8.0)),
++                )
++                .width(Length::Fill)
++                .height(Length::Fill)
++                .align_x(Alignment::Center)
++                .align_y(Alignment::End)
++                .padding(Padding {
++                    bottom: 20.0,
++                    ..Padding::ZERO
++                })
++                .into(),
++            );
++        }
++
++        stack(layers)
++            .width(Length::Fill)
++            .height(Length::Fill)
++            .into()
++    }
++
++    fn lapin_title_bar<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        let icon = app_icon(p, 18.0, 5.0, 9.0, Weight::Bold);
++        let title = widget::row::with_children(vec![
++            icon,
++            text("Terminal")
++                .size(13.0)
++                .font(cosmic::font::semibold())
++                .class(theme::Text::Color(p.muted))
++                .into(),
++        ])
++        .spacing(8)
++        .align_y(Alignment::Center)
++        .padding(Padding {
++            left: 12.0,
++            ..Padding::ZERO
++        })
++        .width(Length::Fill)
++        .height(Length::Fill);
++
++        let drag = mouse_area(title)
++            .on_press(Message::Lapin(Msg::Drag))
++            .on_double_click(Message::Lapin(Msg::ToggleMaximize));
++
++        let win_button = |glyph: &'static str, msg: Msg, close: bool| -> Element<'a, Message> {
++            let hover_bg = if close {
++                rgb(0xc94c4c)
++            } else {
++                alpha(p.fg, 0.10)
++            };
++            let hover_fg = if close { Color::WHITE } else { p.fg };
++            button::custom(
++                widget::container(label(glyph, 14.0, p.fg))
++                    .center_x(Length::Fill)
++                    .center_y(Length::Fill),
++            )
++            .width(30)
++            .height(26)
++            .padding(0)
++            .on_press(Message::Lapin(msg))
++            .class(flat(None, Some(hover_bg), p.fg, hover_fg, 6.0.into(), None))
++            .into()
++        };
++
++        let buttons = widget::row::with_children(vec![
++            win_button("–", Msg::Minimize, false),
++            win_button("□", Msg::ToggleMaximize, false),
++            win_button("✕", Msg::CloseWindow, true),
++        ])
++        .spacing(4)
++        .align_y(Alignment::Center)
++        .padding(Padding {
++            right: 6.0,
++            ..Padding::ZERO
++        });
++
++        widget::container(
++            widget::row::with_children(vec![drag.into(), buttons.into()])
++                .align_y(Alignment::Center)
++                .height(Length::Fill),
++        )
++        .width(Length::Fill)
++        .height(38)
++        .class(bg_class(p.surface, Some(Edge::Bottom(p.line))))
++        .into()
++    }
++
++    fn lapin_header<'a>(&'a self, p: Palette, scheme: &Scheme) -> Element<'a, Message> {
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++        let tab_bg = rgb3(scheme.bg);
++
++        let mut tabs: Vec<Element<'a, Message>> = Vec::with_capacity(lapin.tabs.len());
++        for i in 0..lapin.tabs.len() {
++            let selected = i == lapin.current;
++            let title = self.lapin_tab_title(i);
++            let close = button::custom(
++                widget::container(label("×", 15.0, if selected { p.fg } else { p.muted }))
++                    .center_x(Length::Fill)
++                    .center_y(Length::Fill),
++            )
++            .width(22)
++            .height(22)
++            .padding(0)
++            .on_press(Message::Lapin(Msg::CloseTab(i)))
++            .class(flat(
++                None,
++                Some(alpha(p.fg, 0.12)),
++                p.muted,
++                p.fg,
++                11.0.into(),
++                None,
++            ));
++
++            let row = widget::row::with_children(vec![
++                widget::container(
++                    text(title)
++                        .size(13.0)
++                        .wrapping(cosmic::iced::widget::text::Wrapping::None)
++                        .class(theme::Text::Color(if selected { p.fg } else { p.muted })),
++                )
++                .width(Length::Fill)
++                .clip(true)
++                .into(),
++                close.into(),
++            ])
++            .spacing(8)
++            .align_y(Alignment::Center)
++            .height(Length::Fill);
++
++            let tab = button::custom(row)
++                .width(Length::Fixed(200.0))
++                .height(34)
++                .padding(Padding {
++                    top: 0.0,
++                    right: 6.0,
++                    bottom: 0.0,
++                    left: 12.0,
++                })
++                .on_press(Message::Lapin(Msg::Activate(i)))
++                .class(if selected {
++                    flat(
++                        Some(tab_bg),
++                        Some(tab_bg),
++                        p.fg,
++                        p.fg,
++                        [8.0, 8.0, 0.0, 0.0].into(),
++                        None,
++                    )
++                } else {
++                    flat(
++                        None,
++                        Some(alpha(p.fg, 0.06)),
++                        p.muted,
++                        p.fg,
++                        [8.0, 8.0, 0.0, 0.0].into(),
++                        None,
++                    )
++                });
++
++            // The selected tab carries a 2px accent line along its top.
++            let tab: Element<'a, Message> = if selected {
++                widget::column::with_children(vec![
++                    widget::container(widget::Space::new().width(Length::Fill).height(2))
++                        .width(Length::Fill)
++                        .class(boxed(p.accent, None, 0.0))
++                        .padding(Padding {
++                            left: 4.0,
++                            right: 4.0,
++                            ..Padding::ZERO
++                        })
++                        .into(),
++                    tab.height(32).into(),
++                ])
++                .width(Length::Fixed(200.0))
++                .into()
++            } else {
++                tab.into()
++            };
++            tabs.push(tab);
++        }
++
++        let icon_button =
++            |content: Element<'a, Message>, msg: Msg| -> button::Button<'a, Message> {
++                button::custom(
++                    widget::container(content)
++                        .center_y(Length::Fill)
++                        .align_x(Alignment::Center),
++                )
++                .height(32)
++                .padding([0, 8])
++                .on_press(Message::Lapin(msg))
++                .class(flat(
++                    None,
++                    Some(alpha(p.fg, 0.08)),
++                    p.fg,
++                    p.fg,
++                    8.0.into(),
++                    None,
++                ))
++            };
++
++        let plus = widget::tooltip(
++            icon_button(label("+", 18.0, p.fg), Msg::NewTab).width(32),
++            widget::container(label("New tab (Ctrl+Shift+T)", 12.0, p.bg))
++                .padding([4, 8])
++                .class(boxed(p.fg, None, 6.0)),
++            widget::tooltip::Position::Bottom,
++        );
++        let settings = icon_button(
++            label("Settings", 13.0, p.fg),
++            Msg::OpenSheet(Sheet::Settings),
++        );
++        let more = icon_button(label("⋯", 16.0, p.fg), Msg::ToggleMenu).width(32);
++
++        let bottom_pad = |e: Element<'a, Message>| -> Element<'a, Message> {
++            widget::container(e)
++                .padding(Padding {
++                    bottom: 4.0,
++                    ..Padding::ZERO
++                })
++                .into()
++        };
++
++        widget::container(
++            widget::row::with_children(vec![
++                widget::row::with_children(tabs)
++                    .spacing(2)
++                    .align_y(Alignment::End)
++                    .width(Length::Fill)
++                    .into(),
++                bottom_pad(plus.into()),
++                bottom_pad(settings.into()),
++                bottom_pad(more.into()),
++            ])
++            .spacing(4)
++            .align_y(Alignment::End),
++        )
++        .width(Length::Fill)
++        .padding(Padding {
++            top: 6.0,
++            right: 8.0,
++            bottom: 0.0,
++            left: 8.0,
++        })
++        .height(44)
++        .align_y(Alignment::End)
++        .class(bg_class(p.header, Some(Edge::Bottom(p.line))))
++        .into()
++    }
++
++    fn lapin_menu<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        let item =
++            |name: &'static str, kbd: &'static str, action: MenuAction| -> Element<'a, Message> {
++                button::custom(
++                    widget::row::with_children(vec![
++                        label(name, 13.0, p.fg),
++                        widget::Space::new().width(Length::Fill).into(),
++                        text(kbd)
++                            .size(12.0)
++                            .font(cosmic::font::mono())
++                            .class(theme::Text::Color(p.muted))
++                            .into(),
++                    ])
++                    .spacing(24)
++                    .align_y(Alignment::Center),
++                )
++                .width(Length::Fill)
++                .padding([7, 10])
++                .on_press(Message::Lapin(Msg::Menu(action)))
++                .class(flat(
++                    None,
++                    Some(alpha(p.fg, 0.08)),
++                    p.fg,
++                    p.fg,
++                    6.0.into(),
++                    None,
++                ))
++                .into()
++            };
++        let separator = widget::container(
++            widget::container(widget::Space::new().width(Length::Fill).height(1))
++                .width(Length::Fill)
++                .class(boxed(p.line, None, 0.0)),
++        )
++        .padding([6, 4]);
++
++        widget::container(
++            widget::column::with_children(vec![
++                item("New tab", "Ctrl+Shift+T", MenuAction::NewTab),
++                item("Split right", "Ctrl+Shift+R", MenuAction::SplitRight),
++                item("Split down", "Ctrl+Shift+D", MenuAction::SplitDown),
++                item("Close pane", "Ctrl+Shift+W", MenuAction::ClosePane),
++                separator.into(),
++                item("Settings…", "Ctrl+,", MenuAction::Settings),
++                item("About Lapin Terminal", "", MenuAction::About),
++            ])
++            .width(Length::Fixed(270.0)),
++        )
++        .padding(6)
++        .class(card(p.surface, p.line, 10.0))
++        .into()
++    }
++
++    fn lapin_status_bar<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++        let panes = self.pane_model.panes.panes.len();
++        let left = format!(
++            "Profile: {} · {}",
++            self.lapin_profile_label(),
++            self.lapin_tab_title(lapin.current)
++        );
++        let right = format!(
++            "{panes} {} · Scrollback {} lines",
++            if panes == 1 { "pane" } else { "panes" },
++            with_commas(self.config.scrollback_lines)
++        );
++        widget::container(
++            widget::row::with_children(vec![
++                widget::container(
++                    text(left)
++                        .size(12.0)
++                        .wrapping(cosmic::iced::widget::text::Wrapping::None)
++                        .class(theme::Text::Color(p.muted)),
++                )
++                .width(Length::Fill)
++                .clip(true)
++                .into(),
++                label(right, 12.0, p.muted),
++            ])
++            .spacing(16)
++            .align_y(Alignment::Center),
++        )
++        .width(Length::Fill)
++        .padding([6, 12])
++        .class(bg_class(p.surface, Some(Edge::Top(p.line))))
++        .into()
++    }
++
++    fn lapin_settings<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++
++        // Profile
++        let profile_names = self.config.profile_names();
++        let mut profile_labels = vec![String::from("Default")];
++        profile_labels.extend(profile_names.iter().map(|(n, _)| n.clone()));
++        let profile_sel = self
++            .config
++            .default_profile
++            .and_then(|id| profile_names.iter().position(|(_, pid)| *pid == id))
++            .map_or(0, |k| k + 1);
++
++        // Shell
++        let shell_labels: Vec<String> = lapin.shells.iter().map(|(n, _)| n.clone()).collect();
++        let shell_sel = if self.config.lapin_shell.is_empty() {
++            let login = login_shell_name();
++            lapin.shells.iter().position(|(n, _)| *n == login)
++        } else {
++            lapin
++                .shells
++                .iter()
++                .position(|(_, path)| *path == self.config.lapin_shell)
++        };
++
++        let follow = self.config.app_theme == AppTheme::System;
++        let current = current_scheme(&self.config, lapin.dark);
++
++        let profile_group = group(
++            p,
++            "Profile",
++            vec![
++                row(
++                    p,
++                    "Profile",
++                    Some("Used for new tabs and panes."),
++                    widget::dropdown(profile_labels, Some(profile_sel), |i| {
++                        Message::Lapin(Msg::Profile(i))
++                    })
++                    .into(),
++                ),
++                row(
++                    p,
++                    "Shell",
++                    Some("Started in each new pane."),
++                    widget::dropdown(shell_labels, shell_sel, |i| Message::Lapin(Msg::Shell(i)))
++                        .into(),
++                ),
++            ],
++        );
++
++        let cards: Vec<Element<'a, Message>> = SCHEMES
++            .iter()
++            .enumerate()
++            .map(|(i, s)| scheme_card(p, s, i == current, i))
++            .collect();
++
++        let colours_group = group(
++            p,
++            "Colours",
++            vec![
++                row(
++                    p,
++                    "Follow the system",
++                    Some(
++                        "Light or dark, from the desktop setting. On by default. \
++                         Picking a scheme below turns it off.",
++                    ),
++                    widget::toggler(follow)
++                        .on_toggle(|on| Message::Lapin(Msg::Follow(on)))
++                        .into(),
++                ),
++                widget::container(
++                    widget::column::with_children(vec![
++                        text("Colour scheme")
++                            .size(14.0)
++                            .font(medium())
++                            .class(theme::Text::Color(p.fg))
++                            .into(),
++                        widget::row::with_children(cards).spacing(10).into(),
++                    ])
++                    .spacing(10),
++                )
++                .width(Length::Fill)
++                .padding([10, 0])
++                .class(bg_class(Color::TRANSPARENT, Some(Edge::Top(p.line))))
++                .into(),
++            ],
++        );
++
++        let font_size = self.config.font_size;
++        let spacing = self.config.line_spacing_x100;
++        let text_group = group(
++            p,
++            "Text",
++            vec![
++                row(
++                    p,
++                    "Font size",
++                    None,
++                    slider_field(
++                        p,
++                        widget::slider(9..=22u16, font_size, |v| Message::Lapin(Msg::FontSize(v)))
++                            .into(),
++                        format!("{font_size} pt"),
++                    ),
++                ),
++                row(
++                    p,
++                    "Line spacing",
++                    None,
++                    slider_field(
++                        p,
++                        widget::slider(110..=200u16, spacing, |v| {
++                            Message::Lapin(Msg::LineSpacing(v))
++                        })
++                        .step(5u16)
++                        .into(),
++                        format!("{}.{:02}", spacing / 100, spacing % 100),
++                    ),
++                ),
++                row(
++                    p,
++                    "Scrollback",
++                    Some("Lines kept above the screen."),
++                    widget::text_input::text_input("10000", &lapin.scrollback_text)
++                        .on_input(|s| Message::Lapin(Msg::ScrollbackInput(s)))
++                        .width(Length::Fixed(110.0))
++                        .into(),
++                ),
++            ],
++        );
++
++        let head = widget::container(
++            widget::row::with_children(vec![
++                text("Settings")
++                    .size(16.0)
++                    .font(cosmic::font::semibold())
++                    .class(theme::Text::Color(p.fg))
++                    .width(Length::Fill)
++                    .into(),
++                close_x(p, Msg::CloseSheet),
++            ])
++            .align_y(Alignment::Center),
++        )
++        .padding([14, 18])
++        .class(bg_class(Color::TRANSPARENT, Some(Edge::Bottom(p.line))));
++
++        let footer = widget::container(
++            widget::row::with_children(vec![
++                widget::Space::new().width(Length::Fill).into(),
++                secondary_button(p, "Reset", Msg::Reset),
++                accent_button(p, "Done", Msg::CloseSheet),
++            ])
++            .spacing(8)
++            .align_y(Alignment::Center),
++        )
++        .padding([14, 18])
++        .class(bg_class(Color::TRANSPARENT, Some(Edge::Top(p.line))));
++
++        let body = widget::scrollable(
++            widget::column::with_children(vec![profile_group, colours_group, text_group]).padding(
++                Padding {
++                    bottom: 10.0,
++                    ..Padding::ZERO
++                },
++            ),
++        )
++        .height(Length::Shrink);
++
++        widget::container(
++            widget::column::with_children(vec![head.into(), body.into(), footer.into()])
++                .width(Length::Fill),
++        )
++        .max_width(680)
++        .class(card(p.surface, p.line, 14.0))
++        .into()
++    }
++
++    fn lapin_about<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        let credits = [
++            "Built on COSMIC Terminal by System76 and on Alacritty's terminal \
++             library. Both are credited in CREDITS.md, and their licence files \
++             ship with the package.",
++            "Not affiliated with or endorsed by Microsoft. No Microsoft logos, \
++             artwork or proprietary fonts are used.",
++            "No network access of its own.",
++        ];
++        let credits_box = widget::container(
++            widget::column::with_children(
++                credits
++                    .iter()
++                    .map(|t| label(*t, 12.0, p.muted))
++                    .collect::<Vec<_>>(),
++            )
++            .spacing(8),
++        )
++        .width(Length::Fill)
++        .padding([12, 14])
++        .class(boxed(p.bg, None, 10.0));
++
++        let body = widget::column::with_children(vec![
++            app_icon(p, 64.0, 16.0, 26.0, Weight::Semibold),
++            text("Lapin Terminal")
++                .size(18.0)
++                .font(cosmic::font::semibold())
++                .class(theme::Text::Color(p.fg))
++                .into(),
++            label(
++                format!("Version {}", env!("CARGO_PKG_VERSION")),
++                13.0,
++                p.muted,
++            ),
++            widget::container(
++                text("The terminal for Lapin UX. Based on COSMIC Terminal 1.11.0.")
++                    .size(13.0)
++                    .align_x(Alignment::Center)
++                    .class(theme::Text::Color(p.fg)),
++            )
++            .padding([6, 0])
++            .into(),
++            credits_box.into(),
++        ])
++        .spacing(6)
++        .align_x(Alignment::Center)
++        .padding(Padding {
++            top: 22.0,
++            right: 24.0,
++            bottom: 8.0,
++            left: 24.0,
++        });
++
++        let footer = widget::container(accent_button(p, "Close", Msg::CloseSheet))
++            .width(Length::Fill)
++            .align_x(Alignment::Center)
++            .padding([14, 18]);
++
++        widget::container(
++            widget::column::with_children(vec![body.into(), footer.into()]).width(Length::Fill),
++        )
++        .width(Length::Fixed(420.0))
++        .class(card(p.surface, p.line, 14.0))
++        .into()
++    }
++}
++
++// ------------------------------------------------------------ view helpers
++
++enum Edge {
++    Top(Color),
++    Bottom(Color),
++}
++
++fn medium() -> Font {
++    Font {
++        weight: Weight::Medium,
++        ..cosmic::font::default()
++    }
++}
++
++fn label<'a>(
++    s: impl Into<std::borrow::Cow<'a, str>> + 'a,
++    size: f32,
++    color: Color,
++) -> Element<'a, Message> {
++    text(s).size(size).class(theme::Text::Color(color)).into()
++}
++
++/// A plain background. A 1px edge line is drawn by an inner border trick:
++/// iced has no single-side borders, so the line is a 1px strip.
++fn bg_class<'a>(bg: Color, edge: Option<Edge>) -> theme::Container<'a> {
++    let _ = &edge;
++    theme::Container::Custom(Box::new(move |_| container::Style {
++        icon_color: None,
++        text_color: None,
++        background: Some(Background::Color(bg)),
++        border: Border::default(),
++        shadow: edge_shadow(&edge),
++        snap: true,
++    }))
++}
++
++/// One-side lines drawn as a 1px offset shadow with no blur.
++fn edge_shadow(edge: &Option<Edge>) -> Shadow {
++    match edge {
++        Some(Edge::Bottom(c)) => Shadow {
++            color: *c,
++            offset: Vector::new(0.0, 1.0),
++            blur_radius: 0.0,
++        },
++        Some(Edge::Top(c)) => Shadow {
++            color: *c,
++            offset: Vector::new(0.0, -1.0),
++            blur_radius: 0.0,
++        },
++        None => Shadow::default(),
++    }
++}
++
++fn boxed<'a>(bg: Color, border: Option<Color>, radius: f32) -> theme::Container<'a> {
++    theme::Container::Custom(Box::new(move |_| container::Style {
++        icon_color: None,
++        text_color: None,
++        background: Some(Background::Color(bg)),
++        border: Border {
++            color: border.unwrap_or(Color::TRANSPARENT),
++            width: if border.is_some() { 1.0 } else { 0.0 },
++            radius: radius.into(),
++        },
++        shadow: Shadow::default(),
++        snap: true,
++    }))
++}
++
++fn card<'a>(bg: Color, line: Color, radius: f32) -> theme::Container<'a> {
++    theme::Container::Custom(Box::new(move |_| container::Style {
++        icon_color: None,
++        text_color: None,
++        background: Some(Background::Color(bg)),
++        border: Border {
++            color: line,
++            width: 1.0,
++            radius: radius.into(),
++        },
++        shadow: Shadow {
++            color: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
++            offset: Vector::new(0.0, 8.0),
++            blur_radius: 24.0,
++        },
++        snap: true,
++    }))
++}
++
++fn bstyle(
++    bg: Option<Color>,
++    fg: Color,
++    radius: Radius,
++    border: Option<(Color, f32)>,
++) -> button::Style {
++    button::Style {
++        shadow_offset: Vector::new(0.0, 0.0),
++        background: bg.map(Background::Color),
++        overlay: None,
++        border_radius: radius,
++        border_width: border.map_or(0.0, |(_, w)| w),
++        border_color: border.map_or(Color::TRANSPARENT, |(c, _)| c),
++        outline_width: 0.0,
++        outline_color: Color::TRANSPARENT,
++        icon_color: Some(fg),
++        text_color: Some(fg),
++    }
++}
++
++fn flat(
++    bg: Option<Color>,
++    hover_bg: Option<Color>,
++    fg: Color,
++    hover_fg: Color,
++    radius: Radius,
++    border: Option<(Color, f32)>,
++) -> theme::Button {
++    theme::Button::Custom {
++        active: Box::new(move |_, _| bstyle(bg, fg, radius, border)),
++        disabled: Box::new(move |_| bstyle(bg, fg, radius, border)),
++        hovered: Box::new(move |_, _| bstyle(hover_bg, hover_fg, radius, border)),
++        pressed: Box::new(move |_, _| bstyle(hover_bg, hover_fg, radius, border)),
++    }
++}
++
++fn app_icon<'a>(
++    p: Palette,
++    size: f32,
++    radius: f32,
++    glyph: f32,
++    weight: Weight,
++) -> Element<'a, Message> {
++    widget::container(
++        text(">_")
++            .size(glyph)
++            .font(Font {
++                weight,
++                ..cosmic::font::mono()
++            })
++            .class(theme::Text::Color(p.accent_fg)),
++    )
++    .width(Length::Fixed(size))
++    .height(Length::Fixed(size))
++    .center_x(Length::Fixed(size))
++    .center_y(Length::Fixed(size))
++    .class(boxed(p.accent, None, radius))
++    .into()
++}
++
++fn close_x<'a>(p: Palette, msg: Msg) -> Element<'a, Message> {
++    button::custom(
++        widget::container(label("×", 18.0, p.muted))
++            .center_x(Length::Fill)
++            .center_y(Length::Fill),
++    )
++    .width(30)
++    .height(30)
++    .padding(0)
++    .on_press(Message::Lapin(msg))
++    .class(flat(
++        None,
++        Some(alpha(p.fg, 0.08)),
++        p.muted,
++        p.fg,
++        8.0.into(),
++        None,
++    ))
++    .into()
++}
++
++fn accent_button<'a>(p: Palette, name: &'static str, msg: Msg) -> Element<'a, Message> {
++    let hover = Color { a: 0.9, ..p.accent };
++    button::custom(
++        text(name)
++            .size(13.0)
++            .font(cosmic::font::semibold())
++            .class(theme::Text::Color(p.accent_fg)),
++    )
++    .padding([7, 14])
++    .on_press(Message::Lapin(msg))
++    .class(flat(
++        Some(p.accent),
++        Some(hover),
++        p.accent_fg,
++        p.accent_fg,
++        8.0.into(),
++        None,
++    ))
++    .into()
++}
++
++fn secondary_button<'a>(p: Palette, name: &'static str, msg: Msg) -> Element<'a, Message> {
++    button::custom(label(name, 13.0, p.fg))
++        .padding([7, 14])
++        .on_press(Message::Lapin(msg))
++        .class(flat(
++            Some(p.bg),
++            Some(alpha(p.fg, 0.08)),
++            p.fg,
++            p.fg,
++            8.0.into(),
++            Some((p.line, 1.0)),
++        ))
++        .into()
++}
++
++fn group<'a>(
++    p: Palette,
++    title: &'static str,
++    rows: Vec<Element<'a, Message>>,
++) -> Element<'a, Message> {
++    let mut children: Vec<Element<'a, Message>> = Vec::with_capacity(rows.len() + 1);
++    children.push(
++        widget::container(
++            text(title.to_uppercase())
++                .size(12.0)
++                .font(cosmic::font::semibold())
++                .class(theme::Text::Color(p.muted)),
++        )
++        .padding(Padding {
++            bottom: 4.0,
++            ..Padding::ZERO
++        })
++        .into(),
++    );
++    children.extend(rows);
++    widget::container(widget::column::with_children(children))
++        .width(Length::Fill)
++        .padding(Padding {
++            top: 14.0,
++            right: 18.0,
++            bottom: 4.0,
++            left: 18.0,
++        })
++        .into()
++}
++
++/// One settings row: label and hint on the left, the control on the right.
++/// Rows after the group title get a line above them, except the first.
++fn row<'a>(
++    p: Palette,
++    name: &'static str,
++    hint: Option<&'static str>,
++    control: Element<'a, Message>,
++) -> Element<'a, Message> {
++    let mut left = vec![
++        text(name)
++            .size(14.0)
++            .font(medium())
++            .class(theme::Text::Color(p.fg))
++            .into(),
++    ];
++    if let Some(hint) = hint {
++        left.push(label(hint, 12.0, p.muted));
++    }
++    widget::container(
++        widget::row::with_children(vec![
++            widget::column::with_children(left)
++                .spacing(2)
++                .width(Length::Fill)
++                .into(),
++            control,
++        ])
++        .spacing(16)
++        .align_y(Alignment::Center),
++    )
++    .width(Length::Fill)
++    .padding([10, 0])
++    .class(bg_class(Color::TRANSPARENT, Some(Edge::Top(p.line))))
++    .into()
++}
++
++fn slider_field<'a>(
++    p: Palette,
++    slider: Element<'a, Message>,
++    value: String,
++) -> Element<'a, Message> {
++    widget::row::with_children(vec![
++        widget::container(slider).width(Length::Fixed(180.0)).into(),
++        widget::container(
++            text(value)
++                .size(13.0)
++                .font(cosmic::font::mono())
++                .class(theme::Text::Color(p.fg)),
++        )
++        .width(Length::Fixed(56.0))
++        .align_x(Alignment::End)
++        .into(),
++    ])
++    .spacing(10)
++    .align_y(Alignment::Center)
++    .into()
++}
++
++fn scheme_card<'a>(p: Palette, s: &Scheme, selected: bool, i: usize) -> Element<'a, Message> {
++    let bg = rgb3(s.bg);
++    let fg = rgb3(s.fg);
++    let dim = rgb3(s.dim);
++    let accent = rgb3(s.accent);
++    let sample = widget::container(
++        widget::column::with_children(vec![
++            widget::row::with_children(vec![
++                text("$ ")
++                    .size(12.0)
++                    .font(cosmic::font::mono())
++                    .class(theme::Text::Color(accent))
++                    .into(),
++                text("ls -la")
++                    .size(12.0)
++                    .font(cosmic::font::mono())
++                    .class(theme::Text::Color(fg))
++                    .into(),
++            ])
++            .into(),
++            text("drwxr-xr-x  docs")
++                .size(12.0)
++                .font(cosmic::font::mono())
++                .class(theme::Text::Color(dim))
++                .into(),
++        ])
++        .spacing(2),
++    )
++    .width(Length::Fill)
++    .height(Length::Fixed(56.0))
++    .padding([8, 10])
++    .class(boxed(bg, None, 0.0));
++
++    let name = widget::container(label(s.label, 12.0, p.fg))
++        .width(Length::Fill)
++        .padding(Padding {
++            top: 6.0,
++            right: 10.0,
++            bottom: 8.0,
++            left: 10.0,
++        });
++
++    let border = if selected { p.accent } else { p.line };
++    button::custom(widget::column::with_children(vec![
++        sample.into(),
++        name.into(),
++    ]))
++    .width(Length::Fill)
++    .padding(2)
++    .on_press(Message::Lapin(Msg::Scheme(i)))
++    .class(flat(
++        Some(p.surface),
++        Some(p.surface),
++        p.fg,
++        p.fg,
++        10.0.into(),
++        Some((if selected { border } else { p.line }, 2.0)),
++    ))
++    .into()
++}
++
++fn with_commas(n: u32) -> String {
++    let s = n.to_string();
++    let mut out = String::with_capacity(s.len() + s.len() / 3);
++    for (i, c) in s.chars().enumerate() {
++        if i > 0 && (s.len() - i).is_multiple_of(3) {
++            out.push(',');
++        }
++        out.push(c);
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::with_commas;
++
++    #[test]
++    fn commas() {
++        assert_eq!(with_commas(0), "0");
++        assert_eq!(with_commas(999), "999");
++        assert_eq!(with_commas(10_000), "10,000");
++        assert_eq!(with_commas(1_234_567), "1,234,567");
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 3c1e69f..483e98f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -58,6 +58,8 @@ mod icon_cache;
+ use key_bind::key_binds;
+ mod key_bind;
+ 
++mod lapin;
++
+ mod shortcuts;
+ 
+ mod localize;
+@@ -187,7 +189,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+ 
+     // Terminal config setup
+     let term_config = term::Config {
+-        scrolling_history: 100_000,
++        scrolling_history: config.scrollback_lines as usize,
+         ..term::Config::default()
+     };
+     // Set up environmental variables for terminal
+@@ -448,8 +450,9 @@ pub enum Message {
+     TabPrev,
+     TabMoveLeft,
+     TabMoveRight,
+-    TermEvent(pane_grid::Pane, segmented_button::Entity, TermEvent),
+-    TermEventTx(mpsc::UnboundedSender<(pane_grid::Pane, segmented_button::Entity, TermEvent)>),
++    TermEvent(u32, pane_grid::Pane, segmented_button::Entity, TermEvent),
++    TermEventTx(mpsc::UnboundedSender<terminal::TermEventMsg>),
++    Lapin(lapin::Msg),
+     ToggleFullscreen,
+     ToggleContextPage(ContextPage),
+     UpdateDefaultProfile((bool, ProfileId)),
+@@ -512,8 +515,9 @@ pub struct App {
+     find: bool,
+     find_search_id: widget::Id,
+     find_search_value: String,
+-    term_event_tx_opt:
+-        Option<mpsc::UnboundedSender<(pane_grid::Pane, segmented_button::Entity, TermEvent)>>,
++    term_event_tx_opt: Option<mpsc::UnboundedSender<terminal::TermEventMsg>>,
++    /// Lapin Terminal: window tabs and sheets, present only in the Lapin session.
++    lapin: Option<lapin::State>,
+     startup_options: Option<tty::Options>,
+     term_config: term::Config,
+     color_scheme_errors: Vec<String>,
+@@ -685,19 +689,34 @@ impl App {
+             terminal::WINDOW_BG_COLOR.store(data, Ordering::SeqCst);
+         }
+ 
+-        // Set config of all tabs
++        // Set config of all tabs, including the Lapin window's other tabs
+         let color_scheme_kind = self.config.color_scheme_kind(&theme);
+-        for (_pane, tab_model) in self.pane_model.panes.iter() {
+-            for entity in tab_model.iter() {
+-                if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
+-                    let mut terminal = terminal.lock().unwrap();
+-                    terminal.set_config(&self.config, color_scheme_kind, &self.themes);
++        let scrollback = self.config.scrollback_lines as usize;
++        let scrollback_changed = self.term_config.scrolling_history != scrollback;
++        self.term_config.scrolling_history = scrollback;
++        let mut grids = vec![&self.pane_model];
++        if let Some(lapin) = &self.lapin {
++            grids.extend(lapin.grids());
++        }
++        for grid in grids {
++            for (_pane, tab_model) in grid.panes.iter() {
++                for entity in tab_model.iter() {
++                    if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
++                        let mut terminal = terminal.lock().unwrap();
++                        terminal.set_config(&self.config, color_scheme_kind, &self.themes);
++                        if scrollback_changed {
++                            terminal.term.lock().set_options(self.term_config.clone());
++                        }
++                    }
+                 }
+             }
+         }
+ 
+-        // Set headerbar state
+-        self.core.window.show_headerbar = self.config.show_headerbar;
++        // Set headerbar state. The Lapin window draws its own title bar.
++        self.core.window.show_headerbar = self.config.show_headerbar && self.lapin.is_none();
++        if let Some(lapin) = &mut self.lapin {
++            lapin.dark = color_scheme_kind == config::ColorSchemeKind::Dark;
++        }
+ 
+         // Update application theme
+         cosmic::command::set_theme(theme)
+@@ -1584,15 +1603,18 @@ impl App {
+                                 let startup_options =
+                                     self.startup_options.take().unwrap_or_default();
+                                 let options = tty::Options {
+-                                    shell: startup_options.shell.or_else(|| {
+-                                        if let Some(mut args) = shlex::split(&profile.command)
+-                                            && !args.is_empty()
+-                                        {
+-                                            let command = args.remove(0);
+-                                            return Some(tty::Shell::new(command, args));
+-                                        }
+-                                        None
+-                                    }),
++                                    shell: startup_options
++                                        .shell
++                                        .or_else(|| {
++                                            if let Some(mut args) = shlex::split(&profile.command)
++                                                && !args.is_empty()
++                                            {
++                                                let command = args.remove(0);
++                                                return Some(tty::Shell::new(command, args));
++                                            }
++                                            None
++                                        })
++                                        .or_else(|| lapin::shell(&self.config)),
+                                     working_directory: startup_options
+                                         .working_directory
+                                         .or_else(|| inherited_working_directory.clone())
+@@ -1612,6 +1634,9 @@ impl App {
+                                 (options, tab_title_override)
+                             } else {
+                                 let mut options = self.startup_options.take().unwrap_or_default();
++                                if options.shell.is_none() {
++                                    options.shell = lapin::shell(&self.config);
++                                }
+                                 if options.working_directory.is_none() {
+                                     options.working_directory = inherited_working_directory.clone();
+                                 }
+@@ -1629,6 +1654,7 @@ impl App {
+                                 .activate()
+                                 .id();
+                             match Terminal::new(
++                                self.lapin.as_ref().map_or(0, |l| l.active_id()),
+                                 current_pane,
+                                 entity,
+                                 term_event_tx.clone(),
+@@ -1844,7 +1870,10 @@ impl Application for App {
+             .license_url("https://spdx.org/licenses/GPL-3.0-only")
+             .developers([("System76", "info@system76.com")])
+             .links([
+-                (fl!("repository"), "https://github.com/znraznra/lapin-terminal"),
++                (
++                    fl!("repository"),
++                    "https://github.com/znraznra/lapin-terminal",
++                ),
+                 (
+                     fl!("support"),
+                     "https://github.com/znraznra/lapin-terminal/issues",
+@@ -1885,6 +1914,7 @@ impl Application for App {
+             startup_options: flags.startup_options,
+             term_config: flags.term_config,
+             term_event_tx_opt: None,
++            lapin: lapin::enabled().then(lapin::State::default),
+             color_scheme_errors: Vec::new(),
+             color_scheme_expanded: None,
+             color_scheme_renaming: None,
+@@ -1912,6 +1942,11 @@ impl Application for App {
+ 
+     //TODO: currently the first escape unfocuses, and the second calls this function
+     fn on_escape(&mut self) -> Task<Message> {
++        if let Some(lapin) = &mut self.lapin
++            && lapin.close_overlay()
++        {
++            return self.update_focus();
++        }
+         if self.core.window.show_context {
+             // Handle keyboard shortcut page escape
+             if let ContextPage::KeyboardShortcuts = self.context_page {
+@@ -1951,6 +1986,11 @@ impl Application for App {
+ 
+     /// Handle application events here.
+     fn update(&mut self, message: Self::Message) -> Task<Self::Message> {
++        let message = match self.lapin_intercept(message) {
++            Ok(task) => return task,
++            Err(message) => message,
++        };
++
+         // Helper for updating config values efficiently
+         macro_rules! config_set {
+             ($name: ident, $value: expr) => {
+@@ -2799,6 +2839,8 @@ impl Application for App {
+             Message::ShowAdvancedFontSettings(show) => {
+                 self.show_advanced_font_settings = show;
+             }
++            // Taken by lapin_intercept before this match.
++            Message::Lapin(_) => {}
+             Message::SystemThemeChange => {
+                 return self.update_config();
+             }
+@@ -2993,7 +3035,7 @@ impl Application for App {
+                     }
+                 }
+             }
+-            Message::TermEvent(pane, entity, event) => {
++            Message::TermEvent(_tab, pane, entity, event) => {
+                 match event {
+                     TermEvent::Bell => {
+                         //TODO: audible or visible bell options?
+@@ -3358,8 +3400,12 @@ impl Application for App {
+             ..
+         } = cosmic.spacing;
+ 
++        let lapin = self.lapin.is_some();
++        let lapin_overlay = self.lapin.as_ref().is_some_and(|l| l.overlay_open());
++        let lapin_accent = self.lapin.as_ref().map(|l| lapin::palette(l.dark).accent);
++        let focused_pane = self.pane_model.focused();
+         let show_pane_borders =
+-            self.config.show_pane_borders && self.pane_model.panes.panes.len() > 1;
++            !lapin && self.config.show_pane_borders && self.pane_model.panes.panes.len() > 1;
+         let pane_corner_radius: iced::border::Radius = {
+             let pad = f32::from(space_xxxs) / 2.0;
+             cosmic
+@@ -3370,7 +3416,7 @@ impl Application for App {
+         let pane_grid = PaneGrid::new(&self.pane_model.panes, |pane, tab_model, _is_maximized| {
+             let mut tab_column = widget::column::with_capacity(1);
+ 
+-            if tab_model.iter().count() > 1 {
++            if !lapin && tab_model.iter().count() > 1 {
+                 tab_column = tab_column.push(
+                     widget::container(
+                         widget::tab_bar::horizontal(tab_model)
+@@ -3409,7 +3455,7 @@ impl Application for App {
+             if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
+                 let mut terminal_box = terminal_box(terminal, &self.key_binds)
+                     .id(terminal_id)
+-                    .disabled(self.core.window.show_context)
++                    .disabled(self.core.window.show_context || lapin_overlay)
+                     .on_context_menu(move |menu_state| Message::TabContextMenu(pane, menu_state))
+                     .on_middle_click(move || Message::MiddleClick(pane, Some(entity_middle_click)))
+                     .on_open_hyperlink(Some(Box::new(Message::LaunchUrl)))
+@@ -3420,9 +3466,14 @@ impl Application for App {
+                     } else {
+                         self.config.opacity_ratio()
+                     })
+-                    .padding(space_xxs)
++                    .padding(if lapin {
++                        Padding::from([12, 16])
++                    } else {
++                        Padding::from(space_xxs)
++                    })
+                     .sharp_corners(self.core.window.sharp_corners)
+-                    .show_headerbar(self.config.show_headerbar)
++                    .show_headerbar(self.config.show_headerbar && !lapin)
++                    .top_line(lapin_accent.filter(|_| pane == focused_pane))
+                     .pane_border_radius(show_pane_borders.then_some(pane_corner_radius))
+                     .border(pane_border(cosmic, t.transparent, show_pane_borders));
+ 
+@@ -3538,6 +3589,11 @@ impl Application for App {
+         .on_drag(Message::PaneDragged);
+ 
+         //TODO: apply window border radius xs at bottom of window
++        if lapin {
++            // The Lapin window shows the 1px gaps between panes in the line
++            // colour of the container behind the grid.
++            return self.lapin_view(pane_grid.spacing(1.0).into());
++        }
+         if show_pane_borders {
+             // Each pane draws its own border stroke. Painting a filled
+             // container behind the grid instead would stack its alpha with the
+@@ -3548,6 +3604,14 @@ impl Application for App {
+         }
+     }
+ 
++    fn system_theme_mode_update(
++        &mut self,
++        _keys: &[&'static str],
++        _new_theme: &cosmic::cosmic_theme::ThemeMode,
++    ) -> Task<Self::Message> {
++        self.update(Message::SystemThemeChange)
++    }
++
+     fn system_theme_update(
+         &mut self,
+         _keys: &[&'static str],
+@@ -3583,9 +3647,9 @@ impl Application for App {
+                         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+                         output.send(Message::TermEventTx(event_tx)).await.unwrap();
+ 
+-                        while let Some((pane, entity, event)) = event_rx.recv().await {
++                        while let Some((tab, pane, entity, event)) = event_rx.recv().await {
+                             output
+-                                .send(Message::TermEvent(pane, entity, event))
++                                .send(Message::TermEvent(tab, pane, entity, event))
+                                 .await
+                                 .unwrap();
+                         }
+diff --git a/src/shortcuts.rs b/src/shortcuts.rs
+index 21e7e1b..f84bcf2 100644
+--- a/src/shortcuts.rs
++++ b/src/shortcuts.rs
+@@ -512,6 +512,14 @@ fn fallback_shortcuts() -> Shortcuts {
+     // CTRL+Alt+L clears the scrollback.
+     bind!([Ctrl, Alt], "L", ClearScrollback);
+ 
++    // Lapin Terminal: the keys shown in the window menu
++    if crate::lapin::enabled() {
++        bind!([Ctrl, Shift], "R", PaneSplitVertical);
++        bind!([Ctrl, Shift], "D", PaneSplitHorizontal);
++        bind!([Ctrl], "PageDown", TabNext);
++        bind!([Ctrl], "PageUp", TabPrev);
++    }
++
+     Shortcuts(shortcuts)
+ }
+ 
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 55aec3b..6cab7be 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -94,17 +94,22 @@ impl From<Size> for WindowSize {
+     }
+ }
+ 
++/// A terminal event, tagged with the window tab (Lapin Terminal; always 0 in stock mode),
++/// the pane and the pane's tab entity it came from.
++pub type TermEventMsg = (u32, pane_grid::Pane, segmented_button::Entity, Event);
++
+ #[derive(Clone)]
+ pub struct EventProxy(
++    u32,
+     pane_grid::Pane,
+     segmented_button::Entity,
+-    mpsc::UnboundedSender<(pane_grid::Pane, segmented_button::Entity, Event)>,
++    mpsc::UnboundedSender<TermEventMsg>,
+ );
+ 
+ impl EventListener for EventProxy {
+     fn send_event(&self, event: Event) {
+         //TODO: handle error
+-        let _ = self.2.send((self.0, self.1, event));
++        let _ = self.3.send((self.0, self.1, self.2, event));
+     }
+ }
+ 
+@@ -151,7 +156,7 @@ fn convert_color(colors: &Colors, color: Color) -> cosmic_text::Color {
+     cosmic_text::Color::rgb(rgb.r, rgb.g, rgb.b)
+ }
+ 
+-type TabModel = segmented_button::Model<segmented_button::SingleSelect>;
++pub type TabModel = segmented_button::Model<segmented_button::SingleSelect>;
+ 
+ pub struct TerminalPaneGrid {
+     pub panes: pane_grid::State<TabModel>,
+@@ -267,9 +272,10 @@ impl Terminal {
+     //TODO: error handling
+     #[allow(clippy::too_many_arguments)]
+     pub fn new(
++        window_tab: u32,
+         pane: pane_grid::Pane,
+         entity: segmented_button::Entity,
+-        event_tx: mpsc::UnboundedSender<(pane_grid::Pane, segmented_button::Entity, Event)>,
++        event_tx: mpsc::UnboundedSender<TermEventMsg>,
+         config: Config,
+         options: Options,
+         app_config: &AppConfig,
+@@ -321,7 +327,7 @@ impl Terminal {
+             cell_width,
+             cell_height,
+         };
+-        let event_proxy = EventProxy(pane, entity, event_tx);
++        let event_proxy = EventProxy(window_tab, pane, entity, event_tx);
+         let term = Arc::new(FairMutex::new(Term::new(
+             config,
+             &size,
+diff --git a/src/terminal_box.rs b/src/terminal_box.rs
+index d3b743a..31f8595 100644
+--- a/src/terminal_box.rs
++++ b/src/terminal_box.rs
+@@ -124,6 +124,7 @@ pub struct TerminalBox<'a, Message> {
+     key_binds: &'a HashMap<KeyBind, Action>,
+     sharp_corners: bool,
+     disabled: bool,
++    top_line: Option<Color>,
+ }
+ 
+ impl<'a, Message> TerminalBox<'a, Message>
+@@ -151,6 +152,7 @@ where
+             on_window_unfocused: None,
+             sharp_corners: false,
+             disabled: false,
++            top_line: None,
+         }
+     }
+ 
+@@ -217,6 +219,12 @@ where
+         self
+     }
+ 
++    /// Lapin Terminal: a 2px line across the top, marking the focused pane.
++    pub fn top_line(mut self, color: Option<Color>) -> Self {
++        self.top_line = color;
++        self
++    }
++
+     pub fn on_open_hyperlink(
+         mut self,
+         on_open_hyperlink: Option<Box<dyn Fn(String) -> Message + 'a>>,
+@@ -505,6 +513,20 @@ where
+                     },
+                 ),
+             );
++            if let Some(color) = self.top_line {
++                let bounds = layout.bounds();
++                renderer.fill_quad(
++                    Quad {
++                        bounds: Rectangle {
++                            height: 2.0,
++                            ..bounds
++                        },
++                        snap: true,
++                        ..Default::default()
++                    },
++                    color,
++                );
++            }
+         }
+ 
+         // Render cell backgrounds that do not match default
+diff --git a/src/terminal_theme.rs b/src/terminal_theme.rs
+index 659644f..f964303 100644
+--- a/src/terminal_theme.rs
++++ b/src/terminal_theme.rs
+@@ -252,6 +252,28 @@ pub fn terminal_themes() -> HashMap<(String, ColorSchemeKind), Colors> {
+         (COSMIC_THEME_LIGHT.to_string(), ColorSchemeKind::Light),
+         cosmic_light(),
+     );
++    // Lapin Terminal: the three Lapin schemes, built on the COSMIC ones
++    if crate::lapin::enabled() {
++        for scheme in crate::lapin::SCHEMES {
++            let mut colors = match scheme.kind {
++                ColorSchemeKind::Dark => cosmic_dark(),
++                ColorSchemeKind::Light => cosmic_light(),
++            };
++            let rgb = |c: [u8; 3]| {
++                Some(Rgb {
++                    r: c[0],
++                    g: c[1],
++                    b: c[2],
++                })
++            };
++            colors[NamedColor::Background] = rgb(scheme.bg);
++            colors[NamedColor::Foreground] = rgb(scheme.fg);
++            colors[NamedColor::BrightForeground] = rgb(scheme.fg);
++            colors[NamedColor::DimForeground] = rgb(scheme.dim);
++            colors[NamedColor::Cursor] = rgb(scheme.accent);
++            themes.insert((scheme.name.to_string(), scheme.kind), colors);
++        }
++    }
+     themes
+ }
+ 

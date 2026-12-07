@@ -1,0 +1,553 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Znra <arnz.lee16@gmail.com>
+Date: Mon, 7 Dec 2026 20:32:04 +0800
+Subject: [PATCH 1/3] Lapin Terminal: own names
+
+Install as lapin-ux-terminal with app ID dev.lapinux.Terminal and the
+title "Terminal", so it sits next to any cosmic-term without sharing its
+binary, desktop file, icon, config folder, keyring entries or tab-drag
+type. Replace the icon with Lapin Terminal's own.
+---
+ Cargo.toml                                    |  5 +++
+ build.rs                                      | 28 ++++---------
+ justfile                                      |  7 ++--
+ res/com.system76.CosmicTerm.desktop           | 10 -----
+ res/com.system76.CosmicTerm.metainfo.xml      | 41 -------------------
+ res/dev.lapinux.Terminal.desktop              | 17 ++++++++
+ res/dev.lapinux.Terminal.metainfo.xml         | 29 +++++++++++++
+ .../128x128/apps/com.system76.CosmicTerm.svg  | 18 --------
+ .../16x16/apps/com.system76.CosmicTerm.svg    | 18 --------
+ .../24x24/apps/com.system76.CosmicTerm.svg    | 18 --------
+ .../256x256/apps/com.system76.CosmicTerm.svg  | 18 --------
+ .../32x32/apps/com.system76.CosmicTerm.svg    | 18 --------
+ .../48x48/apps/com.system76.CosmicTerm.svg    | 18 --------
+ .../64x64/apps/com.system76.CosmicTerm.svg    | 18 --------
+ .../scalable/apps/dev.lapinux.Terminal.svg    |  5 +++
+ src/main.rs                                   | 26 ++++++------
+ src/password_manager.rs                       | 10 ++---
+ 17 files changed, 87 insertions(+), 217 deletions(-)
+ delete mode 100644 res/com.system76.CosmicTerm.desktop
+ delete mode 100644 res/com.system76.CosmicTerm.metainfo.xml
+ create mode 100644 res/dev.lapinux.Terminal.desktop
+ create mode 100644 res/dev.lapinux.Terminal.metainfo.xml
+ delete mode 100644 res/icons/hicolor/128x128/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/16x16/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/24x24/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/256x256/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/32x32/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/48x48/apps/com.system76.CosmicTerm.svg
+ delete mode 100644 res/icons/hicolor/64x64/apps/com.system76.CosmicTerm.svg
+ create mode 100644 res/icons/hicolor/scalable/apps/dev.lapinux.Terminal.svg
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 36f64ae..c2d4b96 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -6,6 +6,11 @@ edition = "2024"
+ license = "GPL-3.0-only"
+ rust-version = "1.93"
+ 
++# Lapin Terminal installs under its own name, next to any cosmic-term.
++[[bin]]
++name = "lapin-ux-terminal"
++path = "src/main.rs"
++
+ [dependencies]
+ alacritty_terminal = "0.25.1"
+ hex_color = { version = "3", features = ["serde"] }
+diff --git a/build.rs b/build.rs
+index fc799c2..5634e68 100644
+--- a/build.rs
++++ b/build.rs
+@@ -1,24 +1,14 @@
+-use std::{env, fs, path::PathBuf};
+-use xdgen::{App, Context, FluentString};
++use std::{fs, path::PathBuf};
+ 
++// Lapin Terminal ships fixed desktop and metainfo files under its own app ID,
++// so nothing it installs carries the COSMIC Terminal name or ID.
+ fn main() {
+-    let id = "com.system76.CosmicTerm";
+-    let ctx = Context::new("i18n", env::var("CARGO_PKG_NAME").unwrap()).unwrap();
+-    let app = App::new(FluentString("cosmic-terminal"))
+-        .comment(FluentString("comment"))
+-        .keywords(FluentString("keywords"));
++    let id = "dev.lapinux.Terminal";
+     let output = PathBuf::from("target/xdgen");
+     fs::create_dir_all(&output).unwrap();
+-    fs::write(
+-        output.join(format!("{}.desktop", id)),
+-        app.expand_desktop(format!("res/{}.desktop", id), &ctx)
+-            .unwrap(),
+-    )
+-    .unwrap();
+-    fs::write(
+-        output.join(format!("{}.metainfo.xml", id)),
+-        app.expand_metainfo(format!("res/{}.metainfo.xml", id), &ctx)
+-            .unwrap(),
+-    )
+-    .unwrap();
++    for ext in ["desktop", "metainfo.xml"] {
++        let src = format!("res/{id}.{ext}");
++        println!("cargo:rerun-if-changed={src}");
++        fs::copy(&src, output.join(format!("{id}.{ext}"))).unwrap();
++    }
+ }
+diff --git a/justfile b/justfile
+index 93be2ca..f25b75e 100644
+--- a/justfile
++++ b/justfile
+@@ -1,5 +1,5 @@
+-name := 'cosmic-term'
+-export APPID := 'com.system76.CosmicTerm'
++name := 'lapin-ux-terminal'
++export APPID := 'dev.lapinux.Terminal'
+ 
+ rootdir := ''
+ prefix := '/usr'
+@@ -73,7 +73,8 @@ install:
+ 
+ # Uninstalls installed files
+ uninstall:
+-    rm {{bin-dst}}
++    rm {{bin-dst}} {{desktop-dst}} {{metainfo-dst}}
++    rm -f {{icons-dst}}/scalable/apps/{{APPID}}.svg
+ 
+ # Vendor dependencies locally
+ vendor:
+diff --git a/res/com.system76.CosmicTerm.desktop b/res/com.system76.CosmicTerm.desktop
+deleted file mode 100644
+index de41169..0000000
+--- a/res/com.system76.CosmicTerm.desktop
++++ /dev/null
+@@ -1,10 +0,0 @@
+-[Desktop Entry]
+-Name=COSMIC Terminal
+-Comment=Terminal emulator for the COSMIC desktop
+-Exec=cosmic-term
+-Terminal=false
+-Type=Application
+-StartupNotify=true
+-Icon=com.system76.CosmicTerm
+-Categories=COSMIC;System;TerminalEmulator;
+-Keywords=Command;Shell;Terminal;CLI;
+diff --git a/res/com.system76.CosmicTerm.metainfo.xml b/res/com.system76.CosmicTerm.metainfo.xml
+deleted file mode 100644
+index dcc3635..0000000
+--- a/res/com.system76.CosmicTerm.metainfo.xml
++++ /dev/null
+@@ -1,41 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<component type="desktop-application">
+-  <id>com.system76.CosmicTerm</id>
+-  <metadata_license>CC0-1.0</metadata_license>
+-  <project_license>GPL-3.0-only</project_license>
+-  <project_group>COSMIC</project_group>
+-  <developer_name>System76</developer_name>
+-  <update_contact>jeremy@system76.com</update_contact>
+-  <url type="homepage">https://github.com/pop-os/cosmic-term</url>
+-  <url type="bugtracker">https://github.com/pop-os/cosmic-term</url>
+-  <name>COSMIC Terminal</name>
+-  <summary>Terminal emulator for the COSMIC desktop</summary>
+-  <description>
+-    <p>Terminal emulator for the COSMIC desktop</p>
+-    <p xml:lang="ar">محاكي طرفي لسطح مكتب COSMIC</p>
+-    <p xml:lang="cs">Emulátor terminálu pro pracovní prostředí COSMIC</p>
+-    <p xml:lang="pl">Emulator terminala dla pulpitu COSMIC</p>
+-    <p xml:lang="hu">Terminálemulátor a COSMIC asztali környezethez</p>
+-    <p xml:lang="pt_BR">Emulador de terminal do desktop COSMIC</p>
+-    <p xml:lang="pt">Emulador de terminal do desktop COSMIC</p>
+-    <p xml:lang="sk">Emulátor terminálu pre pracovné prostredie COSMIC</p>
+-    <p xml:lang="es">Emulador de terminal de escritorio COSMIC</p>
+-    <p xml:lang="it">Emulatore di terminale di COSMIC</p>
+-    <p xml:lang="sv">Terminalemulator för skrivbordsmiljön COSMIC</p>
+-  </description>
+-  <keywords>
+-    <keyword>Command</keyword>
+-    <keyword>Shell</keyword>
+-    <keyword>Terminal</keyword>
+-    <keyword>CLI</keyword>
+-  </keywords>
+-  <launchable type="desktop-id">com.system76.CosmicTerm.desktop</launchable>
+-  <icon type="remote" height="256" width="256">
+-    https://raw.githubusercontent.com/pop-os/cosmic-term/master/res/icons/hicolor/256x256/apps/com.system76.CosmicTerm.svg</icon>
+-  <provides>
+-    <id>com.system76.CosmicApplication</id>
+-    <binaries>
+-      <binary>cosmic-term</binary>
+-    </binaries>
+-  </provides>
+-</component>
+diff --git a/res/dev.lapinux.Terminal.desktop b/res/dev.lapinux.Terminal.desktop
+new file mode 100644
+index 0000000..84e5c70
+--- /dev/null
++++ b/res/dev.lapinux.Terminal.desktop
+@@ -0,0 +1,17 @@
++[Desktop Entry]
++Type=Application
++Name=Terminal
++GenericName=Terminal
++Comment=Run commands in a window
++Exec=lapin-ux-terminal
++Icon=dev.lapinux.Terminal
++Terminal=false
++Categories=System;TerminalEmulator;
++Keywords=shell;prompt;command;commandline;cmd;
++StartupNotify=true
++StartupWMClass=dev.lapinux.Terminal
++Actions=New;
++
++[Desktop Action New]
++Name=New Terminal
++Exec=lapin-ux-terminal
+diff --git a/res/dev.lapinux.Terminal.metainfo.xml b/res/dev.lapinux.Terminal.metainfo.xml
+new file mode 100644
+index 0000000..4dad68e
+--- /dev/null
++++ b/res/dev.lapinux.Terminal.metainfo.xml
+@@ -0,0 +1,29 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<component type="desktop-application">
++  <id>dev.lapinux.Terminal</id>
++  <metadata_license>CC0-1.0</metadata_license>
++  <project_license>GPL-3.0-only</project_license>
++  <developer id="dev.lapinux">
++    <name>Lapin UX</name>
++  </developer>
++  <url type="homepage">https://github.com/znraznra/lapin-terminal</url>
++  <url type="bugtracker">https://github.com/znraznra/lapin-terminal/issues</url>
++  <name>Terminal</name>
++  <summary>Run commands in a window</summary>
++  <description>
++    <p>Lapin UX's terminal, with tabs, split panes and simple settings. Based on
++    cosmic-term by System76, which uses Alacritty's terminal library.</p>
++  </description>
++  <keywords>
++    <keyword>Command</keyword>
++    <keyword>Shell</keyword>
++    <keyword>Terminal</keyword>
++    <keyword>CLI</keyword>
++  </keywords>
++  <launchable type="desktop-id">dev.lapinux.Terminal.desktop</launchable>
++  <provides>
++    <binaries>
++      <binary>lapin-ux-terminal</binary>
++    </binaries>
++  </provides>
++</component>
+diff --git a/res/icons/hicolor/128x128/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/128x128/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index 6e61b76..0000000
+--- a/res/icons/hicolor/128x128/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=128">
+-<rect id="Rectangle 418" x="4" y="20" width="120" height="88" rx="8" fill="url(#paint0_linear_2056_1671)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M12 20C7.58172 20 4 23.5817 4 28V100C4 104.418 7.58172 108 12 108H116C120.418 108 124 104.418 124 100V28C124 23.5817 120.418 20 116 20H12ZM12 24C9.79086 24 8 25.7909 8 28V100C8 102.209 9.79086 104 12 104H116C118.209 104 120 102.209 120 100V28C120 25.7909 118.209 24 116 24H12Z" fill="url(#paint1_linear_2056_1671)"/>
+-<rect id="Rectangle 493" x="34" y="61" width="22" height="5" rx="2.5" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M24.487 36.8379C30.1547 42.3686 39 51 39 51C39 51 30.3318 59.4586 24.487 65.1621C23.5799 66.0472 22.2193 66.4897 20.8587 65.1621C19.4981 63.8344 19.9516 62.5067 20.8587 61.6215C25.2866 57.3007 31.7435 51 31.7435 51C31.7435 51 25.1095 44.5264 20.8587 40.3785C19.9516 39.4933 19.4981 38.1656 20.8587 36.8379C22.2193 35.5103 23.5799 35.9528 24.487 36.8379Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1671" x1="124" y1="20" x2="3.05838" y2="106.686" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1671" x1="124" y1="20" x2="3.05838" y2="106.686" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/16x16/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/16x16/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index a9c99a8..0000000
+--- a/res/icons/hicolor/16x16/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=16">
+-<rect id="Rectangle 418" x="1" y="3" width="14" height="10" rx="1.5" fill="url(#paint0_linear_2056_1666)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M2.5 3C1.67157 3 1 3.67157 1 4.5V11.5C1 12.3284 1.67157 13 2.5 13H13.5C14.3284 13 15 12.3284 15 11.5V4.5C15 3.67157 14.3284 3 13.5 3H2.5ZM3 4C2.44772 4 2 4.44772 2 5V11C2 11.5523 2.44772 12 3 12H13C13.5523 12 14 11.5523 14 11V5C14 4.44772 13.5523 4 13 4H3Z" fill="url(#paint1_linear_2056_1666)"/>
+-<rect id="Rectangle 493" x="7" y="10" width="4" height="1" rx="0.5" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M4.94463 5.16759C6.13782 6.27371 8 8 8 8C8 8 6.17511 9.69172 4.94463 10.8324C4.75366 11.0094 4.46722 11.0979 4.18078 10.8324C3.89434 10.5669 3.98982 10.3013 4.18078 10.1243C5.11297 9.26015 6.47231 8 6.47231 8C6.47231 8 5.07568 6.70529 4.18078 5.87569C3.98982 5.69867 3.89434 5.43313 4.18078 5.16759C4.46722 4.90205 4.75366 4.99056 4.94463 5.16759Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1666" x1="15" y1="3" x2="1.14429" y2="13.1961" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1666" x1="29" y1="3" x2="0.780292" y2="23.2268" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/24x24/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/24x24/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index 4dbe51e..0000000
+--- a/res/icons/hicolor/24x24/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=24">
+-<rect id="Rectangle 418" x="2" y="4" width="20" height="16" rx="2.25" fill="url(#paint0_linear_2056_1667)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M4.25 4C3.00736 4 2 5.00736 2 6.25V17.75C2 18.9926 3.00736 20 4.25 20H19.75C20.9926 20 22 18.9926 22 17.75V6.25C22 5.00736 20.9926 4 19.75 4H4.25ZM4.75 5C3.7835 5 3 5.7835 3 6.75V17.25C3 18.2165 3.7835 19 4.75 19H19.25C20.2165 19 21 18.2165 21 17.25V6.75C21 5.7835 20.2165 5 19.25 5H4.75Z" fill="url(#paint1_linear_2056_1667)"/>
+-<rect id="Rectangle 493" x="11" y="15" width="7" height="2" rx="1" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M7.65309 7.27932C9.74119 9.12286 13 12 13 12C13 12 9.80644 14.8195 7.65309 16.7207C7.31891 17.0157 6.81764 17.1632 6.31637 16.7207C5.8151 16.2781 5.98219 15.8356 6.31637 15.5405C7.94769 14.1002 10.3265 12 10.3265 12C10.3265 12 7.88244 9.84214 6.31637 8.45949C5.98219 8.16444 5.8151 7.72188 6.31637 7.27932C6.81764 6.83675 7.31891 6.98427 7.65309 7.27932Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1667" x1="22" y1="4" x2="0.687776" y2="18.0028" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1667" x1="30" y1="4" x2="1.78029" y2="24.2268" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/256x256/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/256x256/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index 001268b..0000000
+--- a/res/icons/hicolor/256x256/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=256">
+-<rect id="Rectangle 418" x="8" y="40" width="240" height="176" rx="16" fill="url(#paint0_linear_2056_1672)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M24 40C15.1634 40 8 47.1634 8 56V200C8 208.837 15.1634 216 24 216H232C240.837 216 248 208.837 248 200V56C248 47.1634 240.837 40 232 40H24ZM24 48C19.5817 48 16 51.5817 16 56V200C16 204.418 19.5817 208 24 208H232C236.418 208 240 204.418 240 200V56C240 51.5817 236.418 48 232 48H24Z" fill="url(#paint1_linear_2056_1672)"/>
+-<rect id="Rectangle 493" x="62" y="112" width="36" height="8" rx="4" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M47.0847 73.3407C56.0337 82.1897 70 96 70 96C70 96 56.3133 109.534 47.0847 118.659C45.6525 120.075 43.5042 120.784 41.3559 118.659C39.2076 116.535 39.9237 114.411 41.3559 112.994C48.3473 106.081 58.5423 96 58.5423 96C58.5423 96 48.0676 85.6423 41.3559 79.0055C39.9237 77.5893 39.2076 75.465 41.3559 73.3407C43.5042 71.2164 45.6525 71.9245 47.0847 73.3407Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1672" x1="248" y1="40" x2="6.11676" y2="213.373" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1672" x1="248" y1="40" x2="6.11676" y2="213.373" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/32x32/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/32x32/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index d653560..0000000
+--- a/res/icons/hicolor/32x32/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=32">
+-<rect id="Rectangle 418" x="2" y="6" width="28" height="20" rx="3" fill="url(#paint0_linear_2056_1668)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M5 6C3.34315 6 2 7.34315 2 9V23C2 24.6569 3.34315 26 5 26H27C28.6569 26 30 24.6569 30 23V9C30 7.34315 28.6569 6 27 6H5ZM5 7C3.89543 7 3 7.89543 3 9V23C3 24.1046 3.89543 25 5 25H27C28.1046 25 29 24.1046 29 23V9C29 7.89543 28.1046 7 27 7H5Z" fill="url(#paint1_linear_2056_1668)"/>
+-<rect id="Rectangle 493" x="10" y="17" width="7" height="2" rx="1" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M6.65309 9.27932C8.74119 11.1229 12 14 12 14C12 14 8.80644 16.8195 6.65309 18.7207C6.31891 19.0157 5.81764 19.1632 5.31637 18.7207C4.8151 18.2781 4.98219 17.8356 5.31637 17.5405C6.94769 16.1002 9.32655 14 9.32655 14C9.32655 14 6.88244 11.8421 5.31637 10.4595C4.98219 10.1644 4.8151 9.72188 5.31637 9.27932C5.81764 8.83675 6.31891 8.98427 6.65309 9.27932Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1668" x1="30" y1="6" x2="2.28857" y2="26.3921" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1668" x1="30" y1="6" x2="1.78029" y2="26.2268" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/48x48/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/48x48/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index d176a04..0000000
+--- a/res/icons/hicolor/48x48/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=48">
+-<rect id="Rectangle 418" x="2" y="8" width="44" height="32" rx="3.5" fill="url(#paint0_linear_2056_1669)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M5.5 8C3.567 8 2 9.567 2 11.5V36.5C2 38.433 3.567 40 5.5 40H42.5C44.433 40 46 38.433 46 36.5V11.5C46 9.567 44.433 8 42.5 8H5.5ZM5.75 10C4.7835 10 4 10.7835 4 11.75V36.25C4 37.2165 4.7835 38 5.75 38H42.25C43.2165 38 44 37.2165 44 36.25V11.75C44 10.7835 43.2165 10 42.25 10H5.75Z" fill="url(#paint1_linear_2056_1669)"/>
+-<rect id="Rectangle 493" x="16" y="26" width="9" height="2" rx="1" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M10.3616 14.391C13.3446 16.972 18 21 18 21C18 21 13.4378 24.9473 10.3616 27.609C9.88416 28.022 9.16806 28.2285 8.45195 27.609C7.73585 26.9894 7.97455 26.3698 8.45195 25.9567C10.7824 23.9403 14.1808 21 14.1808 21C14.1808 21 10.6892 17.979 8.45195 16.0433C7.97455 15.6302 7.73585 15.0106 8.45195 14.391C9.16806 13.7715 9.88416 13.978 10.3616 14.391Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1669" x1="46" y1="8" x2="1.9052" y2="39.8688" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1669" x1="46" y1="8" x2="1.65474" y2="39.785" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/64x64/apps/com.system76.CosmicTerm.svg b/res/icons/hicolor/64x64/apps/com.system76.CosmicTerm.svg
+deleted file mode 100644
+index 9ed572a..0000000
+--- a/res/icons/hicolor/64x64/apps/com.system76.CosmicTerm.svg
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g id="Size=64">
+-<rect id="Rectangle 418" x="2" y="10" width="60" height="44" rx="4" fill="url(#paint0_linear_2056_1670)"/>
+-<path id="Subtract" fill-rule="evenodd" clip-rule="evenodd" d="M6 10C3.79086 10 2 11.7909 2 14V50C2 52.2091 3.79086 54 6 54H58C60.2091 54 62 52.2091 62 50V14C62 11.7909 60.2091 10 58 10H6ZM6 12C4.89543 12 4 12.8954 4 14V50C4 51.1046 4.89543 52 6 52H58C59.1046 52 60 51.1046 60 50V14C60 12.8954 59.1046 12 58 12H6Z" fill="url(#paint1_linear_2056_1670)"/>
+-<rect id="Rectangle 493" x="19" y="33" width="13" height="3" rx="1.5" fill="#FFAD00"/>
+-<path id="Rectangle 494" d="M12.8339 18.5028C16.4135 21.8211 22 27 22 27C22 27 16.5253 32.0752 12.8339 35.4972C12.261 36.0283 11.4017 36.2938 10.5423 35.4972C9.68302 34.7006 9.96946 33.904 10.5423 33.3729C13.3389 30.7804 17.4169 27 17.4169 27C17.4169 27 13.227 23.1159 10.5423 20.6271C9.96946 20.096 9.68302 19.2994 10.5423 18.5028C11.4017 17.7062 12.261 17.9717 12.8339 18.5028Z" fill="#FFAD00"/>
+-</g>
+-<defs>
+-<linearGradient id="paint0_linear_2056_1670" x1="62" y1="10" x2="1.52919" y2="53.3431" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#243C5F"/>
+-<stop offset="1" stop-color="#102A4C"/>
+-</linearGradient>
+-<linearGradient id="paint1_linear_2056_1670" x1="62" y1="10" x2="1.52919" y2="53.3431" gradientUnits="userSpaceOnUse">
+-<stop stop-color="#BEBEBE"/>
+-<stop offset="1" stop-color="#9E9E9E"/>
+-</linearGradient>
+-</defs>
+-</svg>
+diff --git a/res/icons/hicolor/scalable/apps/dev.lapinux.Terminal.svg b/res/icons/hicolor/scalable/apps/dev.lapinux.Terminal.svg
+new file mode 100644
+index 0000000..010e725
+--- /dev/null
++++ b/res/icons/hicolor/scalable/apps/dev.lapinux.Terminal.svg
+@@ -0,0 +1,5 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
++  <rect x="8" y="8" width="112" height="112" rx="28" fill="#1a6fc4"/>
++  <path d="M34 44 L56 64 L34 84" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
++  <path d="M62 86 H94" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>
++</svg>
+diff --git a/src/main.rs b/src/main.rs
+index 35a83d3..3c1e69f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -108,7 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+             }
+             Some("--version") | Some("-V") => {
+                 println!(
+-                    "cosmic-term {}",
++                    "lapin-ux-terminal {} (based on cosmic-term)",
+                     env!("CARGO_PKG_VERSION"),
+                 );
+                 return Ok(());
+@@ -219,13 +219,13 @@ fn main() -> Result<(), Box<dyn Error>> {
+ 
+ fn print_help() {
+     println!(
+-        r#"COSMIC Terminal
+-Designed for the COSMIC™ desktop environment, cosmic-term is a libcosmic-based terminal emulator.
++        r#"Terminal (lapin-ux-terminal)
++Lapin UX's terminal, based on cosmic-term, a libcosmic-based terminal emulator.
+ 
+-Project home page: https://github.com/pop-os/cosmic-term
++Project home page: https://github.com/znraznra/lapin-terminal
+ Options:
+   --help                          Show this message
+-  --version                       Show the version of cosmic-term
++  --version                       Show the version of lapin-ux-terminal
+   -w, --working-directory <dir>   Set the working directory for the terminal"#
+     );
+ }
+@@ -791,9 +791,9 @@ impl App {
+             let (header_title, window_title) = match tab_model.text(tab_model.active()) {
+                 Some(tab_title) => (
+                     tab_title.to_string(),
+-                    format!("{tab_title} — {}", fl!("cosmic-terminal")),
++                    format!("{tab_title} — {}", String::from("Terminal")),
+                 ),
+-                None => (String::new(), fl!("cosmic-terminal")),
++                None => (String::new(), String::from("Terminal")),
+             };
+             self.set_header_title(header_title);
+             Task::batch([
+@@ -808,7 +808,7 @@ impl App {
+             log::error!("Failed to get the specific pane");
+             Task::batch([
+                 if let Some(window_id) = self.core.main_window_id() {
+-                    self.set_window_title(fl!("cosmic-terminal"), window_id)
++                    self.set_window_title(String::from("Terminal"), window_id)
+                 } else {
+                     Task::none()
+                 },
+@@ -1709,7 +1709,7 @@ impl Application for App {
+     type Message = Message;
+ 
+     /// The unique application ID to supply to the window manager.
+-    const APP_ID: &'static str = "com.system76.CosmicTerm";
++    const APP_ID: &'static str = "dev.lapinux.Terminal";
+ 
+     fn core(&self) -> &Core {
+         &self.core
+@@ -1835,7 +1835,7 @@ impl Application for App {
+         terminal_ids.insert(pane_model.focused(), widget::Id::unique());
+ 
+         let about = About::default()
+-            .name(fl!("cosmic-terminal"))
++            .name(String::from("Terminal"))
+             .icon(widget::icon::from_name(Self::APP_ID))
+             .version(env!("CARGO_PKG_VERSION"))
+             .author("System76")
+@@ -1844,10 +1844,10 @@ impl Application for App {
+             .license_url("https://spdx.org/licenses/GPL-3.0-only")
+             .developers([("System76", "info@system76.com")])
+             .links([
+-                (fl!("repository"), "https://github.com/pop-os/cosmic-term"),
++                (fl!("repository"), "https://github.com/znraznra/lapin-terminal"),
+                 (
+                     fl!("support"),
+-                    "https://github.com/pop-os/cosmic-term/issues",
++                    "https://github.com/znraznra/lapin-terminal/issues",
+                 ),
+             ]);
+ 
+@@ -3374,7 +3374,7 @@ impl Application for App {
+                 tab_column = tab_column.push(
+                     widget::container(
+                         widget::tab_bar::horizontal(tab_model)
+-                            .enable_tab_drag(String::from("x-cosmic-term/tab"))
++                            .enable_tab_drag(String::from("x-lapin-ux-terminal/tab"))
+                             .on_reorder(move |event| Message::ReorderTab(pane, event))
+                             .tab_drag_threshold(25.)
+                             .button_height(32)
+diff --git a/src/password_manager.rs b/src/password_manager.rs
+index a52bd53..456a28d 100644
+--- a/src/password_manager.rs
++++ b/src/password_manager.rs
+@@ -430,7 +430,7 @@ mod store {
+         let collection = ss.get_default_collection().await?;
+ 
+         let mut attributes = std::collections::HashMap::new();
+-        attributes.insert("application", "com.system76.CosmicTerm");
++        attributes.insert("application", "dev.lapinux.Terminal");
+ 
+         let search_items = collection.search_items(attributes).await?;
+ 
+@@ -453,10 +453,10 @@ mod store {
+         let collection = ss.get_default_collection().await?;
+ 
+         let mut attributes = std::collections::HashMap::new();
+-        attributes.insert("application", "com.system76.CosmicTerm");
++        attributes.insert("application", "dev.lapinux.Terminal");
+         attributes.insert("identifier", &identifier);
+ 
+-        let label = format!("CosmicTerm - {}", identifier);
++        let label = format!("Terminal - {}", identifier);
+ 
+         collection
+             .create_item(&label, attributes, password.as_bytes(), true, "text/plain")
+@@ -469,7 +469,7 @@ mod store {
+         let collection = ss.get_default_collection().await?;
+ 
+         let mut attributes = std::collections::HashMap::new();
+-        attributes.insert("application", "com.system76.CosmicTerm");
++        attributes.insert("application", "dev.lapinux.Terminal");
+         attributes.insert("identifier", &identifier);
+ 
+         let search_items = collection.search_items(attributes).await?;
+@@ -486,7 +486,7 @@ mod store {
+         let collection = ss.get_default_collection().await?;
+ 
+         let mut attributes = std::collections::HashMap::new();
+-        attributes.insert("application", "com.system76.CosmicTerm");
++        attributes.insert("application", "dev.lapinux.Terminal");
+         attributes.insert("identifier", &identifier);
+ 
+         let search_items = collection.search_items(attributes).await?;

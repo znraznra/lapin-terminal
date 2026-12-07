@@ -1,16 +1,21 @@
 # Credits
 
-Lapin Terminal is a fork of [Alacritty](https://github.com/alacritty/alacritty),
-carried as a patch set. Alacritty and its Rust crates keep their own licences.
-The patches and the built program follow Alacritty's terms (Apache-2.0 or MIT).
-The other files in this repository are MIT-licensed.
+Lapin Terminal is based on [COSMIC Terminal](https://github.com/pop-os/cosmic-term)
+by System76, carried as a patch set. COSMIC Terminal is GPL-3.0-only, so the
+patches in `packaging/lapin-ux-terminal/` and the built program are GPL-3.0-only.
+COSMIC Terminal's Rust crates keep their own licences. The other files in this
+repository are MIT-licensed.
 
 | Component | Use | Licence | How it gets here | Source |
 |---|---|---|---|---|
-| Alacritty | The terminal itself, at the pinned commit `94e7c88` (v0.17.0) | Apache-2.0 OR MIT | downloaded by `makepkg`, then patched | [alacritty/alacritty](https://github.com/alacritty/alacritty) |
-| Rust crates used by Alacritty | Windowing, fonts, terminal emulation, OpenGL | Various, mostly MIT and Apache-2.0 | downloaded by `cargo` at the versions in Alacritty's `Cargo.lock` | [crates.io](https://crates.io) |
-| FreeType and Fontconfig | Font loading and lookup | FreeType License and MIT | installed as dependencies | [freetype.org](https://freetype.org), [fontconfig.org](https://www.fontconfig.org) |
+| COSMIC Terminal | The terminal itself, at the pinned commit `699ac42` (epoch-1.11.0) | GPL-3.0-only | downloaded by `makepkg`, then patched | [pop-os/cosmic-term](https://github.com/pop-os/cosmic-term) |
+| libcosmic | Widgets, window, theme | MPL-2.0 | downloaded by `cargo` at the version in COSMIC Terminal's `Cargo.lock` | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
+| Alacritty's terminal library (`alacritty_terminal`) | Terminal emulation | Apache-2.0 | downloaded by `cargo` at the version in COSMIC Terminal's `Cargo.lock` | [alacritty/alacritty](https://github.com/alacritty/alacritty) |
+| Other Rust crates used by COSMIC Terminal | Text shaping, fonts, GPU drawing, Wayland | Various, mostly MIT and Apache-2.0 | downloaded by `cargo` at the versions in `Cargo.lock` | [crates.io](https://crates.io) |
 | Lapin UX | The desktop this terminal is made for; it does not install Terminal | GPL-3.0-only | not part of this package | [znraznra/lapin-ux](https://github.com/znraznra/lapin-ux) |
+
+Lapin Terminal was first built on Alacritty v0.17.0 itself, from 30 November to
+7 December 2026.
 
 ## Trademarks
 

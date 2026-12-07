@@ -1,32 +1,48 @@
 # Terminal (`lapin-ux-terminal`)
 
-Lapin Terminal is a fork of [Alacritty](https://github.com/alacritty/alacritty) (v0.17.0, pinned
-commit `94e7c88`), shown to people as **Terminal**. It is the real application, not just its
-engine crate, carried as a patch set in `packaging/lapin-ux-terminal/` and built by
-`packaging/arch/PKGBUILD` (`cd packaging/arch && makepkg -sfi`; the `-f` matters after a
-`git pull`, because the version number stays the same and `makepkg` would otherwise reinstall
-the old build).
+Lapin Terminal is based on [COSMIC Terminal](https://github.com/pop-os/cosmic-term) (tag
+epoch-1.11.0, pinned commit `699ac42`), shown to people as **Terminal**. It is carried as a patch
+set in `packaging/lapin-ux-terminal/` and built by `packaging/arch/PKGBUILD`
+(`cd packaging/arch && makepkg -sfi`; the `-f` matters after a `git pull`, because the version
+number stays the same and `makepkg` would otherwise reinstall the old build). Until
+7 December 2026 it was a patch set on Alacritty v0.17.0.
 
 ## Names
-Own names everywhere, so nothing collides with a user's own `alacritty` package:
+Own names everywhere, so nothing collides with a user's own `cosmic-terminal` or `alacritty`
+package:
 
-| | Lapin Terminal | Alacritty |
+| | Lapin Terminal | COSMIC Terminal |
 |---|---|---|
-| Binary | `lapin-ux-terminal` | `alacritty` |
-| App ID / window class | `dev.lapinux.Terminal` | `Alacritty` |
-| Window title | Terminal | Alacritty |
-| Config | `~/.config/dev.lapinux.Terminal/terminal.toml` | `alacritty.toml` and its fallbacks |
-| IPC socket, log file | `dev.lapinux.Terminal-*` | `Alacritty-*` |
-| `TERM` | `xterm-256color` | `alacritty` when its terminfo exists |
+| Binary | `lapin-ux-terminal` | `cosmic-term` |
+| App ID / window class | `dev.lapinux.Terminal` | `com.system76.CosmicTerm` |
+| Window title | Terminal | COSMIC Terminal |
+| Settings | `~/.config/cosmic/dev.lapinux.Terminal/v1/` | `~/.config/cosmic/com.system76.CosmicTerm/v1/` |
+| Icon | `dev.lapinux.Terminal` (the `>_` icon) | `com.system76.CosmicTerm` |
+| `TERM` | `xterm-256color` | `xterm-256color` |
 
-Alacritty's config locations (`~/.config/alacritty`, `~/.alacritty.toml`, `/etc/alacritty`) are
-not read, so a user's own Alacritty setup is never picked up or changed. `TERM` is always
-`xterm-256color`, since the package does not ship Alacritty's terminfo.
+COSMIC Terminal's settings and Alacritty's config locations (`~/.config/alacritty`,
+`~/.alacritty.toml`, `/etc/alacritty`) are never read, so a user's own setup is never picked up
+or changed. Terminal reads the desktop's light or dark theme, and never writes it.
 
 ## Session gating
-`alacritty/src/lapin.rs` holds the gate: `lapin::enabled()` is true when `XDG_CURRENT_DESKTOP`
-contains `LapinUX`, or `LAPIN_UX_TERMINAL=1` forces it. The first patch only renames, so
-the app behaves like stock Alacritty under its own names; later Lapin looks go behind that gate.
+`src/lapin.rs` holds the gate: `lapin::enabled()` is true when `XDG_CURRENT_DESKTOP` contains
+`LapinUX`, or `LAPIN_UX_TERMINAL=1` forces it. Inside it, Terminal draws the Lapin look:
+
+- A title bar with the app icon and "Terminal" on the left, and minimise, maximise and close.
+- Tabs with a close button and a + button for a new tab.
+- A menu with New tab, New window, Settings and About.
+- A Settings window (appearance, font, profile, behaviour) and an About Lapin Terminal window.
+- Colours from Lapin UX's scheme, light or dark as the desktop is set.
+
+Outside it, Terminal behaves like stock COSMIC Terminal under its own names.
+
+## Safer paste
+Inside a Lapin session, pasting text that contains a line break (`\n` or `\r`) opens a sheet
+first, because a shell runs such text as soon as it arrives. The sheet says how many lines are
+about to be pasted and shows the first eight, each cut at 120 characters. Paste (or Enter) pastes
+into the tab the paste came from; Cancel, Esc or a click outside drops it. It covers every way of
+pasting: the shortcut, the primary selection, middle-click and drag and drop. Text on one line is
+pasted straight away.
 
 ## Default terminal
 Installing Terminal changes no default app. To make it the default, pick it in Settings > Apps >
@@ -42,15 +58,21 @@ is an ordinary choice of the user, so other desktops that read the same default 
 - Lapin UX does not install Terminal and does not list it as a Lapin package. Terminal changes
   no shared setting, so Lapin UX's uninstall has nothing of it to restore.
 - Uninstall: `sudo pacman -R lapin-ux-terminal`. Your Terminal settings in
-  `~/.config/dev.lapinux.Terminal` are kept. If you had picked Terminal as your default, pick
+  `~/.config/cosmic/dev.lapinux.Terminal` are kept. If you had picked Terminal as your default, pick
   another one in Settings afterwards.
 
 ## Rebuilding and upstream
 From a clone of this repository:
 ```sh
-git clone https://github.com/alacritty/alacritty.git ~/src/alacritty
-git -C ~/src/alacritty checkout -B lapin-ux 94e7c8874e526b1e67b349d9ba30ddf81669119e
-git -C ~/src/alacritty am "$PWD"/packaging/lapin-ux-terminal/*.patch
+git clone https://github.com/pop-os/cosmic-term.git ~/src/cosmic-term
+git -C ~/src/cosmic-term checkout -B lapin-ux 699ac42384b917029082d45a01a9261a4ba75c45
+git -C ~/src/cosmic-term am "$PWD"/packaging/lapin-ux-terminal/*.patch
 ```
-`.github/workflows/terminal-upstream.yml` tries the patches weekly on Alacritty's latest release
-and opens an issue when they no longer apply.
+After changing the tree, regenerate the patches from that branch:
+```sh
+rm packaging/lapin-ux-terminal/*.patch
+git -C ~/src/cosmic-term format-patch --zero-commit --no-signature \
+    -o "$PWD"/packaging/lapin-ux-terminal 699ac42..lapin-ux
+```
+`.github/workflows/terminal-upstream.yml` tries the patches weekly on COSMIC Terminal's newest
+`epoch-X.Y.Z` tag and opens an issue when they no longer apply.

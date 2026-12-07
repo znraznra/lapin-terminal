@@ -30,19 +30,19 @@ For anything big, please talk to us in an issue before you spend time on it.
 
 You'll need Arch Linux (or an Arch-based system), Rust, and a little patience: the first build takes a while.
 
-Terminal is Alacritty plus a patch set, not a copy of its source. Changes are patches in `packaging/lapin-ux-terminal/`. Rebuild the patched tree as described in [docs/technical/terminal.md](docs/technical/terminal.md), change it there, and regenerate the patches from that tree. Regenerating from an old checkout silently drops later fixes.
+Terminal is COSMIC Terminal plus a patch set, not a copy of its source. Changes are patches in `packaging/lapin-ux-terminal/`. Rebuild the patched tree as described in [docs/technical/terminal.md](docs/technical/terminal.md), change it there, and regenerate the patches from that tree. Regenerating from an old checkout silently drops later fixes.
 
 1. Fork the repository and make a branch.
 2. Rebuild the patched tree at the pinned commit and try your change.
-3. Run `cargo test -p alacritty` in that tree.
+3. Run `cargo clippy --all-targets` and `cargo test` in that tree.
 4. Open a pull request and fill in the template.
 
 ### Rules that protect other people's computers
 
 Please read [CLAUDE.md](CLAUDE.md) in full before changing anything. It is written for both people and AI assistants.
 
-- **Terminal writes only its own folders.** Its settings live in `~/.config/dev.lapinux.Terminal`. It must not read or change a user's own Alacritty setup, shared COSMIC or GTK settings, or `mimeapps.list`.
-- **Lapin looks stay behind the Lapin session gate.** Outside a Lapin session it behaves like stock Alacritty under its own names.
+- **Terminal writes only its own folders.** Its settings live in `~/.config/cosmic/dev.lapinux.Terminal`. It must not read or change a user's own COSMIC Terminal or Alacritty setup, shared COSMIC or GTK settings, or `mimeapps.list`.
+- **Lapin looks stay behind the Lapin session gate.** Outside a Lapin session it behaves like stock COSMIC Terminal under its own names.
 - **No network access.** Terminal makes no network connections of its own.
 
 ### Before you open the pull request
@@ -65,7 +65,7 @@ Lapin UX is described as a desktop you already know how to use, with a zero lear
 
 ## Licence
 
-Lapin Terminal's own files are MIT, see [LICENSE](LICENSE). Alacritty is available under Apache-2.0 or MIT, and the patches and the built program keep those terms. By sending a change you agree that it is released under the licence of the code it changes. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
+Lapin Terminal's own files are MIT, see [LICENSE](LICENSE). COSMIC Terminal is GPL-3.0-only, so the patches in `packaging/lapin-ux-terminal/` and the built program are GPL-3.0-only. By sending a change you agree that it is released under the licence of the code it changes. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
 
 ## Questions
 

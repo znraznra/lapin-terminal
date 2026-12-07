@@ -1,0 +1,294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Znra <arnz.lee16@gmail.com>
+Date: Mon, 7 Dec 2026 21:50:25 +0800
+Subject: [PATCH 3/3] Lapin Terminal: confirm pasting text with a line break
+
+In a Lapin session, a paste that contains a line break (from the
+shortcut, the middle click or drag and drop) opens a sheet that shows
+the first lines and waits. Enter or Paste sends it to the tab and pane
+it was made in; Esc, Cancel or a click outside drops it. Outside the
+Lapin session, paste behaves as before.
+
+Ported from the Alacritty patch set (lapin-terminal PR #1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/lapin.rs | 169 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 167 insertions(+), 2 deletions(-)
+
+diff --git a/src/lapin.rs b/src/lapin.rs
+index e42baac..d17c502 100644
+--- a/src/lapin.rs
++++ b/src/lapin.rs
+@@ -7,6 +7,7 @@
+ 
+ use alacritty_terminal::{event::Event as TermEvent, tty};
+ use cosmic::Application;
++use cosmic::iced::{core::keyboard::key::Named, keyboard::Key};
+ use cosmic::{
+     Element, action,
+     app::Task,
+@@ -252,6 +253,14 @@ pub enum Sheet {
+     None,
+     Settings,
+     About,
++    Paste,
++}
++
++/// Text with a line break, held until the user confirms the paste.
++pub struct PendingPaste {
++    tab: u32,
++    entity: Option<segmented_button::Entity>,
++    text: String,
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+@@ -274,6 +283,7 @@ pub enum Msg {
+     Menu(MenuAction),
+     OpenSheet(Sheet),
+     CloseSheet,
++    ConfirmPaste,
+     Drag,
+     Minimize,
+     ToggleMaximize,
+@@ -297,6 +307,7 @@ pub struct State {
+     next_id: u32,
+     menu_open: bool,
+     sheet: Sheet,
++    pending_paste: Option<PendingPaste>,
+     toast: Option<(u64, String)>,
+     toast_seq: u64,
+     shells: Vec<(String, String)>,
+@@ -312,6 +323,7 @@ impl Default for State {
+             next_id: 1,
+             menu_open: false,
+             sheet: Sheet::None,
++            pending_paste: None,
+             toast: None,
+             toast_seq: 0,
+             shells: shells(),
+@@ -343,6 +355,7 @@ impl State {
+     pub fn close_overlay(&mut self) -> bool {
+         if self.sheet != Sheet::None {
+             self.sheet = Sheet::None;
++            self.pending_paste = None;
+             true
+         } else if self.menu_open {
+             self.menu_open = false;
+@@ -529,6 +542,16 @@ impl App {
+         task.chain(self.update_title(None))
+     }
+ 
++    /// Sends text to a pane of the showing tab, without asking first.
++    fn lapin_paste_now(&mut self, entity: Option<segmented_button::Entity>, text: String) {
++        if let Some(tab_model) = self.pane_model.active() {
++            let entity = entity.unwrap_or_else(|| tab_model.active());
++            if let Some(terminal) = tab_model.data::<Mutex<Terminal>>(entity) {
++                terminal.lock().unwrap().paste(text);
++            }
++        }
++    }
++
+     fn lapin_activate(&mut self, j: usize) -> Task<Message> {
+         self.lapin().menu_open = false;
+         self.lapin_switch(j);
+@@ -580,6 +603,23 @@ impl App {
+             Message::ToggleContextPage(ContextPage::About) => {
+                 Ok(self.lapin_update(Msg::OpenSheet(Sheet::About)))
+             }
++            // Every paste (shortcut, middle click, drag and drop) ends here.
++            // Text with a line break runs commands as soon as it lands, so it
++            // waits for a confirmation.
++            Message::PasteValue(entity, text) if asks_before_paste(&text) => {
++                let lapin = self.lapin();
++                lapin.pending_paste = Some(PendingPaste {
++                    tab: lapin.active_id(),
++                    entity,
++                    text,
++                });
++                lapin.menu_open = false;
++                lapin.sheet = Sheet::Paste;
++                Ok(Task::none())
++            }
++            Message::Key(_, _, Key::Named(Named::Enter)) if self.lapin().sheet == Sheet::Paste => {
++                Ok(self.lapin_update(Msg::ConfirmPaste))
++            }
+             other => Err(other),
+         }
+     }
+@@ -634,14 +674,33 @@ impl App {
+                 let lapin = self.lapin();
+                 lapin.menu_open = false;
+                 lapin.sheet = sheet;
++                if sheet != Sheet::Paste {
++                    lapin.pending_paste = None;
++                }
+                 if sheet == Sheet::Settings {
+                     lapin.scrollback_text = scrollback;
+                 }
+             }
+             Msg::CloseSheet => {
+-                self.lapin().sheet = Sheet::None;
++                let lapin = self.lapin();
++                lapin.sheet = Sheet::None;
++                lapin.pending_paste = None;
+                 return self.update_focus();
+             }
++            Msg::ConfirmPaste => {
++                let lapin = self.lapin();
++                lapin.sheet = Sheet::None;
++                let Some(pending) = lapin.pending_paste.take() else {
++                    return self.update_focus();
++                };
++                // The paste goes to the tab it was made in, even if another
++                // tab is showing now.
++                let paste = self.lapin_in_tab(pending.tab, move |app| {
++                    app.lapin_paste_now(pending.entity, pending.text);
++                    Task::none()
++                });
++                return paste.chain(self.update_focus());
++            }
+             Msg::Drag => return self.core.drag(None),
+             Msg::Minimize => return self.core.minimize(None),
+             Msg::ToggleMaximize => return self.core.toggle_maximize(None),
+@@ -832,6 +891,7 @@ impl App {
+             sheet => {
+                 let content = match sheet {
+                     Sheet::Settings => self.lapin_settings(p),
++                    Sheet::Paste => self.lapin_paste(p),
+                     _ => self.lapin_about(p),
+                 };
+                 layers.push(
+@@ -1436,6 +1496,98 @@ impl App {
+         .class(card(p.surface, p.line, 14.0))
+         .into()
+     }
++
++    fn lapin_paste<'a>(&'a self, p: Palette) -> Element<'a, Message> {
++        const SHOWN: usize = 8;
++        const WIDTH: usize = 120;
++
++        let lapin = self.lapin.as_ref().expect("Lapin state");
++        let pasted = lapin
++            .pending_paste
++            .as_ref()
++            .map_or("", |pending| pending.text.as_str());
++        let lines = pasted.lines().count().max(1);
++        let title = format!(
++            "Paste {} {}?",
++            with_commas(u32::try_from(lines).unwrap_or(u32::MAX)),
++            if lines == 1 { "line" } else { "lines" }
++        );
++
++        let mut preview: Vec<Element<'a, Message>> = pasted
++            .lines()
++            .take(SHOWN)
++            .map(|line| {
++                let mut shown: String = line.chars().take(WIDTH).collect();
++                if line.chars().nth(WIDTH).is_some() {
++                    shown.push('…');
++                }
++                text(shown)
++                    .size(12.0)
++                    .font(cosmic::font::mono())
++                    .wrapping(cosmic::iced::widget::text::Wrapping::None)
++                    .class(theme::Text::Color(p.fg))
++                    .into()
++            })
++            .collect();
++        if lines > SHOWN {
++            let more = lines - SHOWN;
++            preview.push(label(
++                format!(
++                    "and {} more {}",
++                    with_commas(u32::try_from(more).unwrap_or(u32::MAX)),
++                    if more == 1 { "line" } else { "lines" }
++                ),
++                12.0,
++                p.muted,
++            ));
++        }
++        let preview_box = widget::container(widget::scrollable::horizontal(
++            widget::column::with_children(preview).spacing(2),
++        ))
++        .width(Length::Fill)
++        .padding([10, 12])
++        .class(boxed(p.bg, Some(p.line), 8.0));
++
++        let body = widget::column::with_children(vec![
++            text(title)
++                .size(16.0)
++                .font(cosmic::font::semibold())
++                .class(theme::Text::Color(p.fg))
++                .into(),
++            label(
++                "Text with a line break runs as soon as it is pasted. Check it first.",
++                13.0,
++                p.muted,
++            ),
++            widget::Space::new().height(Length::Fixed(6.0)).into(),
++            preview_box.into(),
++        ])
++        .spacing(6)
++        .padding(Padding {
++            top: 20.0,
++            right: 22.0,
++            bottom: 6.0,
++            left: 22.0,
++        });
++
++        let footer = widget::container(
++            widget::row::with_children(vec![
++                secondary_button(p, "Cancel", Msg::CloseSheet),
++                accent_button(p, "Paste", Msg::ConfirmPaste),
++            ])
++            .spacing(8),
++        )
++        .width(Length::Fill)
++        .align_x(Alignment::End)
++        .padding([14, 18]);
++
++        widget::container(
++            widget::column::with_children(vec![body.into(), footer.into()]).width(Length::Fill),
++        )
++        .width(Length::Fixed(460.0))
++        .class(card(p.surface, p.line, 14.0))
++        .into()
++    }
+ }
+ 
+ // ------------------------------------------------------------ view helpers
+@@ -1791,6 +1943,11 @@ fn scheme_card<'a>(p: Palette, s: &Scheme, selected: bool, i: usize) -> Element<
+     .into()
+ }
+ 
++/// Text with a line break runs commands as soon as it is pasted.
++fn asks_before_paste(text: &str) -> bool {
++    text.contains(['\n', '\r'])
++}
++
+ fn with_commas(n: u32) -> String {
+     let s = n.to_string();
+     let mut out = String::with_capacity(s.len() + s.len() / 3);
+@@ -1805,7 +1962,7 @@ fn with_commas(n: u32) -> String {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::with_commas;
++    use super::{asks_before_paste, with_commas};
+ 
+     #[test]
+     fn commas() {
+@@ -1814,4 +1971,12 @@ mod tests {
+         assert_eq!(with_commas(10_000), "10,000");
+         assert_eq!(with_commas(1_234_567), "1,234,567");
+     }
++
++    #[test]
++    fn line_breaks_ask_before_paste() {
++        assert!(!asks_before_paste("ls -la"));
++        assert!(asks_before_paste("ls\n"));
++        assert!(asks_before_paste("echo a\r\necho b"));
++        assert!(asks_before_paste("a\rb"));
++    }
+ }

@@ -49,12 +49,12 @@ These parts handle data from outside the terminal, so reports about them are esp
 - output from a program that makes the terminal read, write or run something it should not (escape sequences, clipboard, title or hyperlink handling)
 - the **IPC socket** `dev.lapinux.Terminal-*`: a way for another local user or program to run commands in a window
 - the **config file** in `~/.config/dev.lapinux.Terminal`, for example its import or shell settings reaching files they shouldn't
-- the **patches** in `packaging/lapin-ux-terminal/`: a change that weakens something Alacritty protects
-- the **package build**: a way to make `makepkg` run or publish something other than the pinned Alacritty commit and these patches
+- the **patches** in `packaging/lapin-ux-terminal/`: a change that weakens something COSMIC Terminal protects, or lets pasted text run without the paste sheet inside a Lapin session
+- the **package build**: a way to make `makepkg` run or publish something other than the pinned COSMIC Terminal commit and these patches
 
 ## What doesn't
 
-- Problems in software Terminal is built on, such as Alacritty itself, its Rust crates, or your shell. Please report those to their own projects. If Terminal makes the problem worse, tell us as well.
+- Problems in software Terminal is built on, such as COSMIC Terminal itself, libcosmic, Alacritty's terminal library, their Rust crates, or your shell. Please report those to their own projects. If Terminal makes the problem worse, tell us as well.
 - Things that need you to already have full administrator (root) access.
 - Missing "hardening" with no way to exploit it.
 - Everyday bugs, crashes and look problems that aren't a security risk. Please use the normal [issue tracker](https://github.com/znraznra/lapin-terminal/issues) for those.
