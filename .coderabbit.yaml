@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit settings for Lapin Terminal. The rules it checks are the ones
+# in CLAUDE.md, so keep the two in step.
+
+language: en-US
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    drafts: false
+    base_branches:
+      - "^main$"
+
+  # CodeRabbit only reviews. Fixes are made by hand on the PR branch.
+  finishing_touches:
+    autofix:
+      enabled: false
+
+  # It does not review .patch files, so every patch needs a review by hand.
+  path_filters:
+    - "!packaging/**/*.patch"
+
+  path_instructions:
+    - path: "packaging/arch/PKGBUILD"
+      instructions: |
+        `prepare()` must stay re-runnable (reset to the pinned commit, then apply
+        the patches). The source stays pinned to one full Alacritty commit. Flag
+        anything that could publish an unsigned or locally built package, or
+        expose a signing key. Terminal must not replace or conflict with a user's
+        own `alacritty` package.
+
+    - path: ".github/workflows/**"
+      instructions: |
+        Actions are pinned to a full commit. Permissions stay as small as the job
+        needs. Secrets must never reach a pull request run or be printed.
+
+    - path: "{README.md,docs/**/*.md}"
+      instructions: |
+        No "Windows 11", "Win11", "Windows-style", "like Windows" or "1:1"
+        outside third-party credits and the trademark notice. The key is called
+        Super.
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"
