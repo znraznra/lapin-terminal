@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Znra <arnz.lee16@gmail.com>
 Date: Mon, 7 Dec 2026 21:47:28 +0800
-Subject: [PATCH 2/3] Lapin Terminal: Lapin look
+Subject: [PATCH 2/4] Lapin Terminal: Lapin look
 
 In a Lapin session (XDG_CURRENT_DESKTOP contains LapinUX, or
 LAPIN_UX_TERMINAL=1) the window follows the Lapin Terminal design: its

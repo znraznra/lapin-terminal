@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Znra <arnz.lee16@gmail.com>
 Date: Mon, 7 Dec 2026 21:50:25 +0800
-Subject: [PATCH 3/3] Lapin Terminal: confirm pasting text with a line break
+Subject: [PATCH 3/4] Lapin Terminal: confirm pasting text with a line break
 
 In a Lapin session, a paste that contains a line break (from the
 shortcut, the middle click or drag and drop) opens a sheet that shows
