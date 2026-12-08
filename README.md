@@ -1,14 +1,16 @@
 # Lapin Terminal
 
-An optional terminal for [Lapin UX](https://github.com/znraznra/lapin-ux), for people who just want a terminal that opens and works. It is a fork of [Alacritty](https://github.com/alacritty/alacritty) (v0.17.0), shown as **Terminal**, with its own names and its own settings folder. Lapin UX does not install it: you choose to add it.
+An optional terminal for [Lapin UX](https://github.com/znraznra/lapin-ux), for people who just want a terminal that opens and works. It is based on [COSMIC Terminal](https://github.com/pop-os/cosmic-term) (epoch-1.11.0), shown as **Terminal**, with its own names and its own settings folder. Lapin UX does not install it: you choose to add it.
 
 [Documentation](docs/TECHNICAL.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Work log](docs/WORKLOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Features
 
-- Fast, GPU-drawn terminal, the same engine as Alacritty.
-- Own app ID (`dev.lapinux.Terminal`), window title and config, so it sits next to any other terminal, including your own Alacritty, without touching it.
-- Lapin look and behaviour only inside a Lapin UX session. In any other session it behaves like stock Alacritty under its own names.
+- Fast, GPU-drawn terminal, built on COSMIC Terminal and Alacritty's terminal library.
+- Tabs, a menu, Settings and an About window, drawn to the Lapin UX look and following the light or dark theme.
+- Asks before pasting text with a line break, which a shell would run straight away, and shows what is about to run.
+- Own app ID (`dev.lapinux.Terminal`), window title and config, so it sits next to any other terminal, including COSMIC Terminal or your own Alacritty, without touching it.
+- Lapin look and behaviour only inside a Lapin UX session. In any other session it behaves like stock COSMIC Terminal under its own names.
 - Changes no default app and no shared desktop setting.
 - No network connections of its own.
 
@@ -30,7 +32,7 @@ To remove it:
 sudo pacman -R lapin-ux-terminal
 ```
 
-Your settings stay in `~/.config/dev.lapinux.Terminal`.
+Your settings stay in `~/.config/cosmic/dev.lapinux.Terminal`.
 
 ## Documentation
 
@@ -48,6 +50,6 @@ Test it and report what broke, or send a change: see [CONTRIBUTING.md](CONTRIBUT
 
 ## Licence
 
-The files in this repository are MIT, see [LICENSE](LICENSE). Alacritty is Apache-2.0 or MIT, and the patches and the built program keep those terms. Third-party credits are in [CREDITS.md](CREDITS.md).
+The files in this repository are MIT, see [LICENSE](LICENSE), except the patches in `packaging/lapin-ux-terminal/`: they change COSMIC Terminal, which is GPL-3.0-only, so the patches and the built program are GPL-3.0-only. Alacritty's terminal library, which COSMIC Terminal uses, is Apache-2.0 or MIT. Third-party credits are in [CREDITS.md](CREDITS.md).
 
 Lapin Terminal is an independent project and is not affiliated with or endorsed by Microsoft, System76 or the Alacritty project. It ships no Microsoft logos, artwork or proprietary fonts.

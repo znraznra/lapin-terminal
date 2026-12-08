@@ -12,10 +12,10 @@ New areas get their own file here and a line in this table.
 
 ## Privacy rule
 
-Terminal makes no network connections of its own. It stores its data only in its own folder, `~/.config/dev.lapinux.Terminal`, and the socket and log files named `dev.lapinux.Terminal-*`.
+Terminal makes no network connections of its own. It stores its settings only in its own folder, `~/.config/cosmic/dev.lapinux.Terminal`. It never reads or writes COSMIC Terminal's settings (`com.system76.CosmicTerm`) or Alacritty's config.
 
 ## Build notes
 
-- `makepkg` needs `cargo`, `git`, `cmake`, `pkgconf` and `python`.
+- `makepkg` needs `cargo`, `git`, `just`, `clang` and `pkgconf`.
 - It runs on x86_64 and aarch64.
-- The package installs `/usr/bin/lapin-ux-terminal`, a desktop entry and the Alacritty licence files. It does not install Alacritty's terminfo, so `TERM` is `xterm-256color`.
+- The package installs `/usr/bin/lapin-ux-terminal`, a desktop entry, a metainfo file, the app icon, COSMIC Terminal's GPL-3.0 licence and `CREDITS.md`. `TERM` is `xterm-256color`, as in COSMIC Terminal.

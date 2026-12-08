@@ -1,7 +1,8 @@
 # Lapin Terminal: rules for anyone (or any Claude session) working in this repo
 
 Terminal is [Lapin UX](https://github.com/znraznra/lapin-ux)'s optional terminal,
-a fork of Alacritty carried as a patch set. It started as issue
+based on COSMIC Terminal (`pop-os/cosmic-term`) and carried as a patch set.
+It moved from an Alacritty base to COSMIC Terminal on 7 December 2026. It started as issue
 `znraznra/lapin-ux#225`. How it works is in `docs/TECHNICAL.md`.
 
 ## Wording
@@ -19,31 +20,37 @@ is not pitched as a copy of any other operating system.
 
 ## Things that must stay true
 
-- Terminal writes only its own folder, `~/.config/dev.lapinux.Terminal`. Never
-  read `~/.config/alacritty`, `~/.alacritty.toml` or `/etc/alacritty`, and never
+- Terminal writes only its own settings, `~/.config/cosmic/dev.lapinux.Terminal`.
+  Never read or write COSMIC Terminal's `com.system76.CosmicTerm`, never read
+  `~/.config/alacritty`, `~/.alacritty.toml` or `/etc/alacritty`, and never
   write a shared COSMIC (`com.system76.*`) or GTK/dconf setting or the user's
   `mimeapps.list`. A new shared setting would first need an entry in `items()` in
   Lapin UX's `tools/lapin-ux-uninstall`.
 - Terminal sets no default app. It changes no setting by being installed.
 - Every Lapin look is gated on the Lapin session (`lapin::enabled()`, true when
   `XDG_CURRENT_DESKTOP` contains `LapinUX`, or `LAPIN_UX_TERMINAL=1`). Outside it,
-  Terminal behaves like stock Alacritty under its own names.
-- Own names everywhere, so nothing collides with a user's `alacritty` package:
+  Terminal behaves like stock COSMIC Terminal under its own names.
+- Own names everywhere, so nothing collides with a user's `cosmic-terminal`
+  or `alacritty` package:
   package and program `lapin-ux-terminal`, app ID `dev.lapinux.Terminal`, title
   "Terminal". Change them only together with a change in Lapin UX.
 - No network access of its own.
-- Credit Alacritty. Keep `CREDITS.md` and the licence files in the package.
+- Credit COSMIC Terminal (System76, GPL-3.0) and Alacritty's terminal library.
+  Keep `CREDITS.md` and the licence files in the package.
 
 ## The patch set
 
 - The patches in `packaging/lapin-ux-terminal/` are the source of truth, not any
   checkout lying around. Before editing, rebuild the tree from the pin:
-  `git -C ~/src/alacritty checkout -B lapin-ux 94e7c88` then `git am` the patches.
+  `git -C ~/src/cosmic-term checkout -B lapin-ux 699ac42` then `git am` the patches.
+  Regenerate from this repository with
+  `git -C ~/src/cosmic-term format-patch --zero-commit --no-signature -o "$PWD"/packaging/lapin-ux-terminal 699ac42..lapin-ux`
+  (the full recipe is in `docs/technical/terminal.md`).
   Regenerating patches from an older checkout silently throws away later fixes.
   After regenerating, `git diff packaging/` must show only the intended change.
 - CodeRabbit does not review `.patch` files. Review every patch by hand, and say
   in the pull request that the patches were rebuilt from the pinned commit.
-- Moving the pin to a new Alacritty release is its own pull request. The weekly
+- Moving the pin to a new COSMIC Terminal tag (`epoch-X.Y.Z`) is its own pull request. The weekly
   workflow `terminal-upstream.yml` opens an issue when the patches stop applying.
 
 ## Branches, pull requests and issues
@@ -60,7 +67,8 @@ is not pitched as a copy of any other operating system.
 
 ## Checks before pushing
 
-- The patches apply at the pin with `git am`.
+- The patches apply at the pin with `git am`, and `cargo clippy --all-targets` and
+  `cargo test` pass in the patched tree.
 - `cd packaging/arch && makepkg -f` builds. `-f` matters after a pull, because the
   version number stays the same.
 - `shellcheck -S warning -s bash -e SC2034,SC2154,SC2164 packaging/arch/PKGBUILD`

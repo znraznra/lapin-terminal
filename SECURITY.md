@@ -1,6 +1,6 @@
 # Security Policy
 
-Lapin Terminal runs the shell and programs you choose, reads and writes the clipboard, and opens a local socket for its own windows. Security problems matter here too. Thank you for helping keep it safe.
+Lapin Terminal runs the shell and programs you choose, and reads and writes the clipboard. Security problems matter here too. Thank you for helping keep it safe.
 
 ## Supported versions
 
@@ -22,7 +22,7 @@ Fixes go into `main`; there are no separate release branches yet.
 3. Describe what you found. Only the maintainer can see the report.
 
 Helpful details:
-- what is affected (for example the clipboard, escape sequences, the IPC socket, the config file, a patch)
+- what is affected (for example the clipboard, escape sequences, the config file, a patch)
 - the steps to reproduce it, or a short proof of concept
 - what an attacker could do with it, and what they need first (a local account, a malicious program or file output)
 - your build (the commit shown by `git log -1` in the folder you built from) and your Linux distribution
@@ -47,14 +47,13 @@ Please give us reasonable time to fix a problem before telling anyone else. We w
 These parts handle data from outside the terminal, so reports about them are especially welcome:
 
 - output from a program that makes the terminal read, write or run something it should not (escape sequences, clipboard, title or hyperlink handling)
-- the **IPC socket** `dev.lapinux.Terminal-*`: a way for another local user or program to run commands in a window
-- the **config file** in `~/.config/dev.lapinux.Terminal`, for example its import or shell settings reaching files they shouldn't
-- the **patches** in `packaging/lapin-ux-terminal/`: a change that weakens something Alacritty protects
-- the **package build**: a way to make `makepkg` run or publish something other than the pinned Alacritty commit and these patches
+- the **settings** in `~/.config/cosmic/dev.lapinux.Terminal`, for example a profile's command or working directory reaching files they shouldn't
+- the **patches** in `packaging/lapin-ux-terminal/`: a change that weakens something COSMIC Terminal protects, or lets pasted text run without the paste sheet inside a Lapin session
+- the **package build**: a way to make `makepkg` run or publish something other than the pinned COSMIC Terminal commit and these patches
 
 ## What doesn't
 
-- Problems in software Terminal is built on, such as Alacritty itself, its Rust crates, or your shell. Please report those to their own projects. If Terminal makes the problem worse, tell us as well.
+- Problems in software Terminal is built on, such as COSMIC Terminal itself, libcosmic, Alacritty's terminal library, their Rust crates, or your shell. Please report those to their own projects. If Terminal makes the problem worse, tell us as well.
 - Things that need you to already have full administrator (root) access.
 - Missing "hardening" with no way to exploit it.
 - Everyday bugs, crashes and look problems that aren't a security risk. Please use the normal [issue tracker](https://github.com/znraznra/lapin-terminal/issues) for those.

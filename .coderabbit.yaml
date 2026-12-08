@@ -32,10 +32,10 @@ reviews:
     - path: "packaging/arch/PKGBUILD"
       instructions: |
         `prepare()` must stay re-runnable (reset to the pinned commit, then apply
-        the patches). The source stays pinned to one full Alacritty commit. Flag
+        the patches). The source stays pinned to one full COSMIC Terminal commit. Flag
         anything that could publish an unsigned or locally built package, or
         expose a signing key. Terminal must not replace or conflict with a user's
-        own `alacritty` package.
+        own `cosmic-terminal` or `alacritty` package.
 
     - path: ".github/workflows/**"
       instructions: |
