@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Znra <arnz.lee16@gmail.com>
+Date: Tue, 8 Dec 2026 17:45:35 +0800
+Subject: [PATCH 4/4] Lapin Terminal: no blank first tab
+
+The first shell arrived while Lapin's tab list already held an empty
+placeholder tab, so a new tab was added beside it and the window opened
+with a blank tab that did nothing. Fill the current tab when it holds no
+terminal.
+---
+ src/lapin.rs | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/src/lapin.rs b/src/lapin.rs
+index f7e5a9a..7c4c157 100644
+--- a/src/lapin.rs
++++ b/src/lapin.rs
+@@ -391,13 +391,23 @@ impl App {
+     }
+ 
+     fn lapin_new_tab(&mut self, profile: Option<ProfileId>) -> Task<Message> {
++        // The first shell, and the one after a terminal event channel reset,
++        // arrives while the current tab holds no terminal. Fill that tab
++        // instead of leaving it behind as a blank one.
++        let current_empty = self
++            .pane_model
++            .panes
++            .iter()
++            .all(|(_, model)| model.iter().next().is_none());
+         let lapin = self.lapin();
+-        let id = lapin.next_id;
+-        lapin.next_id += 1;
+-        lapin.tabs.push(WinTab::new(id));
+-        let j = lapin.tabs.len() - 1;
+         lapin.menu_open = false;
+-        self.lapin_switch(j);
++        if !current_empty {
++            let id = lapin.next_id;
++            lapin.next_id += 1;
++            lapin.tabs.push(WinTab::new(id));
++            let j = lapin.tabs.len() - 1;
++            self.lapin_switch(j);
++        }
+ 
+         self.pane_model = dummy_grid();
+         self.terminal_ids = HashMap::from([(self.pane_model.focused(), widget::Id::unique())]);
