@@ -1,0 +1,24 @@
+name: CodeRabbit review seen
+
+# Runs when CodeRabbit submits a review, so that coderabbit-badge.yml can
+# refresh the count. This job only echoes the pull request number. It does not
+# check out or run any code from the pull request.
+#
+# A review on a fork's pull request gets a read-only token, so this job never
+# writes anything. The follow-up workflow (coderabbit-badge.yml) does the writing.
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  seen:
+    if: github.event.review.user.login == 'coderabbitai[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Note the CodeRabbit review
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: echo "CodeRabbit reviewed pull request #$PR_NUMBER"
