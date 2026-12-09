@@ -26,4 +26,4 @@ Refs #
 - [ ] `makepkg -f` builds, and `shellcheck` and `desktop-file-validate` are clean
 - [ ] Docs updated: the README if users will notice, and `docs/TECHNICAL.md` or the file for its area under `docs/technical/`
 - [ ] My wording describes what the thing does, without comparing it to another operating system (see CONTRIBUTING.md)
-- [ ] I read the [Code of Conduct](../CODE_OF_CONDUCT.md), and my change can be released under MIT (or GPL-3.0-only for the patches to COSMIC Terminal)
+- [ ] I read the [Code of Conduct](../CODE_OF_CONDUCT.md), and my change can be released under GPL-3.0-only
