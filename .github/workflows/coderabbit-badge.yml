@@ -1,0 +1,72 @@
+name: CodeRabbit badge
+
+# Counts every CodeRabbit review in this repository and publishes the total as
+# a Shields endpoint file on the `badges` branch. Reviews on forks only give a
+# read-only token, so the writing happens here, from the default branch.
+#
+# GitHub runs workflow_run and schedule triggers only from the default branch.
+
+on:
+  workflow_run:
+    workflows: ["CodeRabbit review seen"]
+    types: [completed]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: coderabbit-badge
+  cancel-in-progress: false
+
+jobs:
+  badge:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Count CodeRabbit reviews
+        id: count
+        run: |
+          set -euo pipefail
+          # --paginate prints one number per page, so awk adds them all up.
+          total=$(
+            for pr in $(gh api --paginate "repos/$REPO/pulls?state=all&per_page=100" --jq '.[].number'); do
+              gh api --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100" \
+                --jq '[.[] | select(.user.login == "coderabbitai[bot]")] | length'
+            done | awk '{ sum += $1 } END { print sum + 0 }'
+          )
+          echo "Total CodeRabbit reviews: $total"
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+
+      - name: Update the badges branch
+        env:
+          TOTAL: ${{ steps.count.outputs.total }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/badges"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          git init --quiet
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git"
+          if git fetch --quiet --depth=1 origin badges; then
+            git checkout --quiet -B badges FETCH_HEAD
+          else
+            git checkout --quiet --orphan badges
+          fi
+          printf '{"schemaVersion":1,"label":"reviewed by CodeRabbit","message":"%s","color":"FF570A","labelColor":"171717"}\n' "$TOTAL" > coderabbit.json
+          git add coderabbit.json
+          if git diff --cached --quiet; then
+            echo "coderabbit.json unchanged, nothing to push"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "Update CodeRabbit review count to $TOTAL"
+          git push --quiet origin HEAD:refs/heads/badges

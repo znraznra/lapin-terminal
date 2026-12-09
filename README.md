@@ -1,55 +1,75 @@
-# Lapin Terminal
+<p align="center">
+  <img src="docs/assets/lapin-terminal-icon.svg" alt="Lapin Terminal icon: a white chevron prompt on a blue tile" width="120">
+</p>
 
-An optional terminal for [Lapin UX](https://github.com/znraznra/lapin-ux), for people who just want a terminal that opens and works. It is based on [COSMIC Terminal](https://github.com/pop-os/cosmic-term) (epoch-1.11.0), shown as **Terminal**, with its own names and its own settings folder. Lapin UX does not install it: you choose to add it.
+<h1 align="center">Lapin Terminal</h1>
 
-[Documentation](docs/TECHNICAL.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Work log](docs/WORKLOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+<p align="center"><b>A terminal that opens and works, for the Lapin UX desktop.</b></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-blue"></a>
+  <img alt="Status: preview" src="https://img.shields.io/badge/status-preview-orange">
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
+  <img alt="Platform: Arch Linux" src="https://img.shields.io/badge/platform-Arch%20Linux-1793d1">
+  <a href="https://coderabbit.ai"><img alt="Reviewed by CodeRabbit: number of reviews" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fznraznra%2Flapin-terminal%2Fbadges%2Fcoderabbit.json"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="docs/TECHNICAL.md">Technical reference</a> ·
+  <a href="TESTING.md">Testing</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+Lapin Terminal is the optional terminal for [Lapin UX](https://github.com/znraznra/lapin-ux). It is [COSMIC Terminal](https://github.com/pop-os/cosmic-term) with its own names, its own settings folder and the Lapin look. Lapin UX does not install it. You add it when you want it.
 
 ## Features
 
-- Fast, GPU-drawn terminal, built on COSMIC Terminal and Alacritty's terminal library.
-- Tabs, a menu, Settings and an About window, drawn to the Lapin UX look and following the light or dark theme.
-- Asks before pasting text with a line break, which a shell would run straight away, and shows what is about to run.
-- Own app ID (`dev.lapinux.Terminal`), window title and config, so it sits next to any other terminal, including COSMIC Terminal or your own Alacritty, without touching it.
-- Lapin look and behaviour only inside a Lapin UX session. In any other session it behaves like stock COSMIC Terminal under its own names.
-- Changes no default app and no shared desktop setting.
-- No network connections of its own.
+- A GPU-drawn terminal built on COSMIC Terminal and Alacritty's terminal library.
+- Tabs, a menu, Settings and an About window in the Lapin UX style, following the light or dark theme.
+- A confirmation before pasting text with a line break, so a shell does not run it straight away.
+- Its own app ID (`dev.lapinux.Terminal`), window title and settings. It sits next to COSMIC Terminal or any Alacritty setup and leaves them alone.
+- The Lapin look only appears in a Lapin UX session. Anywhere else, it behaves like stock COSMIC Terminal under its own names.
+- It changes no default application and no shared desktop setting.
+- It makes no network connections of its own.
 
 ## Quick start
 
-On Arch Linux or an Arch-based system:
+You need Arch Linux or an Arch-based system.
 
-```sh
+```bash
 git clone https://github.com/znraznra/lapin-terminal
 cd lapin-terminal/packaging/arch
 makepkg -sfi
 ```
 
-`-f` rebuilds after a `git pull`, since the version number stays the same. Start it from the menu, or run `lapin-ux-terminal`.
+Start it from the application menu, or run `lapin-ux-terminal`. The `-f` flag rebuilds after a `git pull`, because the version number does not change between builds.
 
 To remove it:
 
-```sh
+```bash
 sudo pacman -R lapin-ux-terminal
 ```
 
-Your settings stay in `~/.config/cosmic/dev.lapinux.Terminal`.
+Your settings stay in `~/.config/cosmic/dev.lapinux.Terminal`. Remove that folder too if you want them gone.
 
 ## Documentation
 
 | Page | What it covers |
 |---|---|
 | [Technical reference](docs/TECHNICAL.md) | Overview, privacy rule, build notes |
-| [Terminal](docs/technical/terminal.md) | Names, session gate, default terminal, rebuilding the patched tree |
-| [Architecture](docs/ARCHITECTURE.md) | How the pin and the patches fit together |
-| [Roadmap](docs/ROADMAP.md) | What comes next and what is not planned |
-| [Testing](TESTING.md) | How to check a change, and what needs a real display |
+| [Terminal](docs/technical/terminal.md) | Names, the Lapin session check, rebuilding the patched tree |
+| [Architecture](docs/ARCHITECTURE.md) | How the pinned source and the patches fit together |
+| [Roadmap](docs/ROADMAP.md) | What comes next, and what is not planned |
+| [Testing](TESTING.md) | What to check, and what needs a real display |
 
 ## Get involved
 
-Test it and report what broke, or send a change: see [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Testing on your own computer is as useful as a code change. See [CONTRIBUTING.md](CONTRIBUTING.md) to report a problem or send a patch, and please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Licence
+## Licence and credits
 
-The files in this repository are MIT, see [LICENSE](LICENSE), except the patches in `packaging/lapin-ux-terminal/`: they change COSMIC Terminal, which is GPL-3.0-only, so the patches and the built program are GPL-3.0-only. Alacritty's terminal library, which COSMIC Terminal uses, is Apache-2.0 or MIT. Third-party credits are in [CREDITS.md](CREDITS.md).
+The patches in `packaging/lapin-ux-terminal/` change COSMIC Terminal, which is GPL-3.0-only, and the built program is GPL-3.0-only as a result. Third-party components and their licences are listed in [CREDITS.md](CREDITS.md). See [LICENSE](LICENSE) for the licence of the other files.
 
-Lapin Terminal is an independent project and is not affiliated with or endorsed by Microsoft, System76 or the Alacritty project. It ships no Microsoft logos, artwork or proprietary fonts.
+Lapin Terminal is an independent project. It is not affiliated with or endorsed by Microsoft, System76 or the Alacritty project, and it ships no Microsoft logos, artwork or proprietary fonts.
