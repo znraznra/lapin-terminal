@@ -50,6 +50,6 @@ Test it and report what broke, or send a change: see [CONTRIBUTING.md](CONTRIBUT
 
 ## Licence
 
-Lapin Terminal is GPL-3.0-only, see [LICENSE](LICENSE). That covers every file in this repository, the patches in `packaging/lapin-ux-terminal/` and the built program, and matches COSMIC Terminal, which is GPL-3.0-only too. Alacritty's terminal library, which COSMIC Terminal uses, is Apache-2.0 or MIT. Third-party credits are in [CREDITS.md](CREDITS.md).
+Lapin Terminal is GPL-3.0-only, see [LICENSE](LICENSE). That covers the project's own files (but not the licence text itself, which is the FSF's), the patches in `packaging/lapin-ux-terminal/` and the built program, and matches COSMIC Terminal, which is GPL-3.0-only too. Alacritty's terminal library, which COSMIC Terminal uses, is Apache-2.0 or MIT. Third-party credits are in [CREDITS.md](CREDITS.md).
 
 Lapin Terminal is an independent project and is not affiliated with or endorsed by Microsoft, System76 or the Alacritty project. It ships no Microsoft logos, artwork or proprietary fonts.
