@@ -65,7 +65,7 @@ Lapin UX is described as a desktop you already know how to use, with a zero lear
 
 ## Licence
 
-Lapin Terminal's own files are MIT, see [LICENSE](LICENSE). COSMIC Terminal is GPL-3.0-only, so the patches in `packaging/lapin-ux-terminal/` and the built program are GPL-3.0-only. By sending a change you agree that it is released under the licence of the code it changes. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
+Lapin Terminal is GPL-3.0-only, see [LICENSE](LICENSE): its own files, the patches in `packaging/lapin-ux-terminal/` and the built program. COSMIC Terminal is GPL-3.0-only too. By sending a change you agree that it is released under GPL-3.0-only. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
 
 ## Questions
 

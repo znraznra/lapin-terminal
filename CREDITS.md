@@ -4,7 +4,7 @@ Lapin Terminal is based on [COSMIC Terminal](https://github.com/pop-os/cosmic-te
 by System76, carried as a patch set. COSMIC Terminal is GPL-3.0-only, so the
 patches in `packaging/lapin-ux-terminal/` and the built program are GPL-3.0-only.
 COSMIC Terminal's Rust crates keep their own licences. The other files in this
-repository are MIT-licensed.
+repository are GPL-3.0-only as well.
 
 | Component | Use | Licence | How it gets here | Source |
 |---|---|---|---|---|

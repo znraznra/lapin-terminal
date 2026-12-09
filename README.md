@@ -7,7 +7,7 @@
 <p align="center"><b>A terminal that opens and works, for the Lapin UX desktop.</b></p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-blue"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/licence-GPL--3.0--only-blue"></a>
   <img alt="Status: preview" src="https://img.shields.io/badge/status-preview-orange">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
   <img alt="Platform: Arch Linux" src="https://img.shields.io/badge/platform-Arch%20Linux-1793d1">
@@ -70,6 +70,6 @@ Testing on your own computer is as useful as a code change. See [CONTRIBUTING.md
 
 ## Licence and credits
 
-The patches in `packaging/lapin-ux-terminal/` change COSMIC Terminal, which is GPL-3.0-only, and the built program is GPL-3.0-only as a result. Third-party components and their licences are listed in [CREDITS.md](CREDITS.md). See [LICENSE](LICENSE) for the licence of the other files.
+Lapin Terminal is GPL-3.0-only, see [LICENSE](LICENSE). That covers the project's own files (but not the licence text itself, which is the FSF's), the patches in `packaging/lapin-ux-terminal/` and the built program, and matches COSMIC Terminal, which is GPL-3.0-only too. Alacritty's terminal library, which COSMIC Terminal uses, is Apache-2.0 or MIT. Third-party credits are in [CREDITS.md](CREDITS.md).
 
 Lapin Terminal is an independent project. It is not affiliated with or endorsed by Microsoft, System76 or the Alacritty project, and it ships no Microsoft logos, artwork or proprietary fonts.
